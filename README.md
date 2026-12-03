@@ -16,6 +16,12 @@ Teclado personalizado para Android (Kotlin + Jetpack Compose + `InputMethodServi
 - **Conversión offline a caracteres chinos (汉字):** diccionario integrado (`assets/pinyin_dict.tsv`) con soporte para frases, sílabas individuales y filtrado por tono (`ma1` → `妈`, `mǎ` → `马`). Activable desde Ajustes o con un toque en **`Pīnyīn / 汉字`** en la barra superior del teclado.
 - **Zona de prueba integrada:** prueba todos los modos directamente dentro de la app.
 
+## Descarga del APK
+
+En cada push a `main`, GitHub Actions ejecuta las pruebas unitarias, compila el APK instalable y lo publica automáticamente en la sección de **Releases**:
+
+- Última versión: `https://github.com/juanesovies-netizen/teclado-pinyin-android/releases/latest`
+
 ## Requisitos y compilación
 
 - Android Studio / Android SDK (API 36, `minSdk = 26`)
