@@ -1,0 +1,429 @@
+package com.pinyin.keyboard.ime
+
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import com.pinyin.keyboard.engine.HanziCandidate
+import com.pinyin.keyboard.engine.HanziDictionary
+import com.pinyin.keyboard.engine.PinyinToneEngine
+import com.pinyin.keyboard.settings.KeyboardLanguage
+import com.pinyin.keyboard.settings.KeyboardSettings
+import com.pinyin.keyboard.settings.KeyboardSettingsRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class ShiftState {
+    OFF,
+    ON,
+    CAPS_LOCK,
+}
+
+data class KeyboardUiState(
+    val language: KeyboardLanguage = KeyboardLanguage.PINYIN,
+    val shiftState: ShiftState = ShiftState.OFF,
+    val isSymbolMode: Boolean = false,
+    val symbolPage: Int = 0,
+    val hanziComposing: String = "",
+    val hanziComposingDisplay: String = "",
+    val hanziCandidates: List<HanziCandidate> = emptyList(),
+    val trailingSyllable: String = "",
+    val toneVariants: List<String> = emptyList(),
+    val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
+) {
+    val isUppercase: Boolean
+        get() = shiftState != ShiftState.OFF
+}
+
+class PinyinImeController(
+    private val settingsRepository: KeyboardSettingsRepository,
+    private val dictionary: HanziDictionary,
+) {
+    val settings: StateFlow<KeyboardSettings> = settingsRepository.settings
+
+    private val _uiState = MutableStateFlow(
+        KeyboardUiState(language = settings.value.defaultLanguage)
+    )
+    val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
+
+    private var lastShiftTapTimeMs: Long = 0L
+
+    fun onStartInput(editorInfo: EditorInfo?, ic: InputConnection?) {
+        val action = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        _uiState.update {
+            it.copy(
+                hanziComposing = "",
+                hanziComposingDisplay = "",
+                hanziCandidates = emptyList(),
+                isSymbolMode = false,
+                symbolPage = 0,
+                imeAction = action,
+            )
+        }
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onFinishInput(ic: InputConnection?) {
+        commitComposingRaw(ic)
+    }
+
+    fun onSelectionChanged(ic: InputConnection?) {
+        if (_uiState.value.hanziComposing.isEmpty()) {
+            refreshTrailingSyllable(ic)
+        }
+    }
+
+    fun switchLanguage(ic: InputConnection?) {
+        commitComposingRaw(ic)
+        _uiState.update { current ->
+            current.copy(
+                language = current.language.toggled(),
+                isSymbolMode = false,
+                symbolPage = 0,
+                shiftState = ShiftState.OFF,
+            )
+        }
+        refreshTrailingSyllable(ic)
+    }
+
+    fun setLanguage(language: KeyboardLanguage, ic: InputConnection?) {
+        if (_uiState.value.language == language) return
+        commitComposingRaw(ic)
+        _uiState.update { it.copy(language = language, isSymbolMode = false, symbolPage = 0) }
+        refreshTrailingSyllable(ic)
+    }
+
+    fun toggleHanziConversion(ic: InputConnection?) {
+        val newEnabled = !settings.value.hanziConversionEnabled
+        if (!newEnabled) {
+            commitComposingRaw(ic)
+        }
+        settingsRepository.setHanziConversionEnabled(newEnabled)
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onShiftTap() {
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            val next = when (current.shiftState) {
+                ShiftState.OFF -> ShiftState.ON
+                ShiftState.ON -> if (now - lastShiftTapTimeMs < 350L) ShiftState.CAPS_LOCK else ShiftState.OFF
+                ShiftState.CAPS_LOCK -> ShiftState.OFF
+            }
+            current.copy(shiftState = next)
+        }
+        lastShiftTapTimeMs = now
+    }
+
+    fun toggleSymbolMode() {
+        _uiState.update { current ->
+            current.copy(
+                isSymbolMode = !current.isSymbolMode,
+                symbolPage = 0,
+            )
+        }
+    }
+
+    fun toggleSymbolPage() {
+        _uiState.update { current ->
+            current.copy(symbolPage = if (current.symbolPage == 0) 1 else 0)
+        }
+    }
+
+    fun onKeyInput(rawText: String, ic: InputConnection?) {
+        if (ic == null || rawText.isEmpty()) return
+        val current = _uiState.value
+        val currentSettings = settings.value
+
+        // Handle Pinyin mode
+        if (current.language == KeyboardLanguage.PINYIN) {
+            // 1. Number-to-tone conversion (1..5)
+            if (currentSettings.toneInputMode.supportsNumberToTone &&
+                rawText.length == 1 &&
+                rawText[0] in '1'..'5'
+            ) {
+                val tone = rawText[0].digitToInt()
+                if (currentSettings.hanziConversionEnabled && current.hanziComposing.isNotEmpty()) {
+                    if (applyToneToComposing(tone, ic)) return
+                } else {
+                    if (applyToneBeforeCursor(tone, ic)) return
+                }
+            }
+
+            // 2. Hanzi composing mode (letters & toned vowels go into composing buffer)
+            if (currentSettings.hanziConversionEnabled &&
+                !current.isSymbolMode &&
+                rawText.all { PinyinToneEngine.isPinyinLetter(it) }
+            ) {
+                val lowerText = rawText.lowercase()
+                val newComposing = current.hanziComposing + lowerText
+                updateComposing(newComposing, ic)
+                consumeSingleShift()
+                return
+            }
+
+            // If user types punctuation/symbols while composing Hanzi, commit top candidate first
+            if (current.hanziComposing.isNotEmpty()) {
+                commitTopCandidateOrRaw(ic)
+            }
+        }
+
+        // Standard direct commit (Spanish, symbols, or direct Pinyin with accents)
+        ic.commitText(rawText, 1)
+        consumeSingleShift()
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onToneMarkTap(tone: Int, ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        val currentSettings = settings.value
+        if (currentSettings.hanziConversionEnabled && current.hanziComposing.isNotEmpty()) {
+            applyToneToComposing(tone, ic)
+        } else {
+            applyToneBeforeCursor(tone, ic)
+        }
+    }
+
+    fun onToneVariantSelected(variant: String, ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        val syllable = current.trailingSyllable
+        if (syllable.isEmpty()) {
+            ic.commitText(variant, 1)
+            refreshTrailingSyllable(ic)
+            return
+        }
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(syllable.length, 0)
+        ic.commitText(variant, 1)
+        ic.endBatchEdit()
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onUmlautConvertTap(ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        if (current.hanziComposing.isNotEmpty()) {
+            val updated = current.hanziComposing.replace('v', 'ü')
+            updateComposing(updated, ic)
+            return
+        }
+        val syllable = current.trailingSyllable
+        if (syllable.isEmpty()) {
+            ic.commitText(if (current.isUppercase) "Ü" else "ü", 1)
+            refreshTrailingSyllable(ic)
+            return
+        }
+        val replaced = syllable.replace('v', 'ü').replace('V', 'Ü').replace('u', 'ü').replace('U', 'Ü')
+        if (replaced != syllable) {
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(syllable.length, 0)
+            ic.commitText(replaced, 1)
+            ic.endBatchEdit()
+            refreshTrailingSyllable(ic)
+        }
+    }
+
+    fun onHanziCandidateSelected(candidate: HanziCandidate, ic: InputConnection?) {
+        if (ic == null) return
+        val composing = _uiState.value.hanziComposing
+        ic.beginBatchEdit()
+        ic.commitText(candidate.hanzi, 1)
+        val remaining = if (candidate.consumedInputLength in 1 until composing.length) {
+            composing.substring(candidate.consumedInputLength)
+        } else {
+            ""
+        }
+        if (remaining.isNotEmpty()) {
+            val display = formatComposingDisplay(remaining)
+            ic.setComposingText(display, 1)
+            ic.endBatchEdit()
+            val candidates = dictionary.lookup(remaining)
+            _uiState.update {
+                it.copy(
+                    hanziComposing = remaining,
+                    hanziComposingDisplay = display,
+                    hanziCandidates = candidates,
+                )
+            }
+        } else {
+            ic.endBatchEdit()
+            _uiState.update {
+                it.copy(
+                    hanziComposing = "",
+                    hanziComposingDisplay = "",
+                    hanziCandidates = emptyList(),
+                )
+            }
+            refreshTrailingSyllable(ic)
+        }
+    }
+
+    fun onSpaceTap(ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        if (current.hanziComposing.isNotEmpty()) {
+            val top = current.hanziCandidates.firstOrNull()
+            if (top != null) {
+                onHanziCandidateSelected(top, ic)
+            } else {
+                commitComposingRaw(ic)
+                ic.commitText(" ", 1)
+            }
+            return
+        }
+        ic.commitText(" ", 1)
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onBackspace(ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        if (current.hanziComposing.isNotEmpty()) {
+            val shortened = current.hanziComposing.dropLast(1)
+            if (shortened.isEmpty()) {
+                ic.setComposingText("", 1)
+                _uiState.update {
+                    it.copy(
+                        hanziComposing = "",
+                        hanziComposingDisplay = "",
+                        hanziCandidates = emptyList(),
+                    )
+                }
+                refreshTrailingSyllable(ic)
+            } else {
+                updateComposing(shortened, ic)
+            }
+            return
+        }
+
+        val selected = ic.getSelectedText(0)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+        } else {
+            ic.deleteSurroundingText(1, 0)
+        }
+        refreshTrailingSyllable(ic)
+    }
+
+    fun onEnter(ic: InputConnection?) {
+        if (ic == null) return
+        val current = _uiState.value
+        if (current.hanziComposing.isNotEmpty()) {
+            // Enter while composing commits the Pinyin string directly (super useful!)
+            commitComposingRaw(ic)
+            return
+        }
+        val action = current.imeAction
+        val handled = when (action) {
+            EditorInfo.IME_ACTION_SEARCH,
+            EditorInfo.IME_ACTION_GO,
+            EditorInfo.IME_ACTION_SEND,
+            EditorInfo.IME_ACTION_NEXT,
+            EditorInfo.IME_ACTION_DONE -> ic.performEditorAction(action)
+            else -> false
+        }
+        if (!handled) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
+        refreshTrailingSyllable(ic)
+    }
+
+    private fun applyToneBeforeCursor(tone: Int, ic: InputConnection): Boolean {
+        val before = ic.getTextBeforeCursor(24, 0)?.toString().orEmpty()
+        val syllable = PinyinToneEngine.extractTrailingSyllable(before)
+        if (syllable.isEmpty()) return false
+        val converted = PinyinToneEngine.applyToneToSyllable(syllable, tone) ?: return false
+
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(syllable.length, 0)
+        ic.commitText(converted, 1)
+        ic.endBatchEdit()
+        refreshTrailingSyllable(ic)
+        return true
+    }
+
+    private fun applyToneToComposing(tone: Int, ic: InputConnection): Boolean {
+        val composing = _uiState.value.hanziComposing
+        if (composing.isEmpty()) return false
+        val syllable = PinyinToneEngine.extractTrailingSyllable(composing)
+        if (syllable.isEmpty()) return false
+        val converted = PinyinToneEngine.applyToneToSyllable(syllable, tone) ?: return false
+        val updated = composing.dropLast(syllable.length) + converted
+        updateComposing(updated, ic)
+        return true
+    }
+
+    private fun updateComposing(newComposing: String, ic: InputConnection) {
+        val display = formatComposingDisplay(newComposing)
+        ic.setComposingText(display, 1)
+        val candidates = dictionary.lookup(newComposing)
+        _uiState.update {
+            it.copy(
+                hanziComposing = newComposing,
+                hanziComposingDisplay = display,
+                hanziCandidates = candidates,
+            )
+        }
+    }
+
+    private fun commitTopCandidateOrRaw(ic: InputConnection) {
+        val current = _uiState.value
+        val top = current.hanziCandidates.firstOrNull()
+        if (top != null) {
+            ic.commitText(top.hanzi, 1)
+        } else if (current.hanziComposing.isNotEmpty()) {
+            ic.commitText(current.hanziComposing, 1)
+        }
+        _uiState.update {
+            it.copy(
+                hanziComposing = "",
+                hanziComposingDisplay = "",
+                hanziCandidates = emptyList(),
+            )
+        }
+    }
+
+    private fun commitComposingRaw(ic: InputConnection?) {
+        val composing = _uiState.value.hanziComposing
+        if (composing.isNotEmpty()) {
+            ic?.commitText(composing, 1)
+            _uiState.update {
+                it.copy(
+                    hanziComposing = "",
+                    hanziComposingDisplay = "",
+                    hanziCandidates = emptyList(),
+                )
+            }
+        }
+    }
+
+    private fun formatComposingDisplay(composing: String): String {
+        // If user already typed tone diacritics, show directly; otherwise show segmented syllables with apostrophe.
+        val hasTones = composing.any { PinyinToneEngine.extractToneNumber(it.toString()) in 1..4 }
+        if (hasTones) return composing
+        val segments = PinyinToneEngine.segmentPinyin(composing)
+        return if (segments.size > 1) segments.joinToString("'") else composing
+    }
+
+    private fun refreshTrailingSyllable(ic: InputConnection?) {
+        val before = ic?.getTextBeforeCursor(24, 0)?.toString().orEmpty()
+        val syllable = PinyinToneEngine.extractTrailingSyllable(before)
+        val variants = if (syllable.isNotEmpty()) PinyinToneEngine.allToneVariants(syllable) else emptyList()
+        _uiState.update {
+            it.copy(
+                trailingSyllable = syllable,
+                toneVariants = variants,
+            )
+        }
+    }
+
+    private fun consumeSingleShift() {
+        _uiState.update { current ->
+            if (current.shiftState == ShiftState.ON) current.copy(shiftState = ShiftState.OFF) else current
+        }
+    }
+}

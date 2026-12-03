@@ -1,0 +1,120 @@
+package com.pinyin.keyboard.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ToneInputMode(val prefValue: String) {
+    LONG_PRESS("long_press"),
+    NUMBER_TO_TONE("number_to_tone"),
+    TONE_BAR("tone_bar"),
+    COMBINED("combined");
+
+    val supportsLongPress: Boolean
+        get() = this == LONG_PRESS || this == COMBINED
+
+    val supportsNumberToTone: Boolean
+        get() = this == NUMBER_TO_TONE || this == COMBINED
+
+    val supportsToneBar: Boolean
+        get() = this == TONE_BAR || this == COMBINED
+
+    companion object {
+        fun fromPref(value: String?): ToneInputMode =
+            entries.firstOrNull { it.prefValue == value } ?: LONG_PRESS
+    }
+}
+
+enum class KeyboardLanguage(val prefValue: String, val shortLabel: String, val displayLabel: String) {
+    SPANISH("es", "ES", "Español"),
+    PINYIN("zh_pinyin", "PY", "Pinyin");
+
+    fun toggled(): KeyboardLanguage = if (this == SPANISH) PINYIN else SPANISH
+
+    companion object {
+        fun fromPref(value: String?): KeyboardLanguage =
+            entries.firstOrNull { it.prefValue == value } ?: PINYIN
+    }
+}
+
+data class KeyboardSettings(
+    val toneInputMode: ToneInputMode = ToneInputMode.LONG_PRESS,
+    val hanziConversionEnabled: Boolean = false,
+    val spacebarSwipeToSwitch: Boolean = true,
+    val showNumberRow: Boolean = false,
+    val hapticFeedback: Boolean = true,
+    val defaultLanguage: KeyboardLanguage = KeyboardLanguage.PINYIN,
+)
+
+class KeyboardSettingsRepository(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<KeyboardSettings> = _settings.asStateFlow()
+
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _settings.value = readSettings()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun release() {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun setToneInputMode(mode: ToneInputMode) {
+        prefs.edit().apply {
+            putString(KEY_TONE_MODE, mode.prefValue)
+            if (mode == ToneInputMode.NUMBER_TO_TONE) {
+                putBoolean(KEY_SHOW_NUMBER_ROW, true)
+            }
+            apply()
+        }
+    }
+
+    fun setHanziConversionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HANZI_ENABLED, enabled).apply()
+    }
+
+    fun setSpacebarSwipeToSwitch(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SPACEBAR_SWIPE, enabled).apply()
+    }
+
+    fun setShowNumberRow(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_NUMBER_ROW, enabled).apply()
+    }
+
+    fun setHapticFeedback(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HAPTIC_FEEDBACK, enabled).apply()
+    }
+
+    fun setDefaultLanguage(language: KeyboardLanguage) {
+        prefs.edit().putString(KEY_DEFAULT_LANGUAGE, language.prefValue).apply()
+    }
+
+    private fun readSettings(): KeyboardSettings = KeyboardSettings(
+        toneInputMode = ToneInputMode.fromPref(prefs.getString(KEY_TONE_MODE, ToneInputMode.LONG_PRESS.prefValue)),
+        hanziConversionEnabled = prefs.getBoolean(KEY_HANZI_ENABLED, false),
+        spacebarSwipeToSwitch = prefs.getBoolean(KEY_SPACEBAR_SWIPE, true),
+        showNumberRow = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, false),
+        hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
+        defaultLanguage = KeyboardLanguage.fromPref(
+            prefs.getString(KEY_DEFAULT_LANGUAGE, KeyboardLanguage.PINYIN.prefValue)
+        ),
+    )
+
+    companion object {
+        private const val PREFS_NAME = "pinyin_keyboard_prefs"
+        private const val KEY_TONE_MODE = "tone_input_mode"
+        private const val KEY_HANZI_ENABLED = "hanzi_conversion_enabled"
+        private const val KEY_SPACEBAR_SWIPE = "spacebar_swipe_to_switch"
+        private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
+        private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
+        private const val KEY_DEFAULT_LANGUAGE = "default_language"
+    }
+}
