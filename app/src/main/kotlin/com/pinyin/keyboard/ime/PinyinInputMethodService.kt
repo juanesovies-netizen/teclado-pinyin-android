@@ -22,6 +22,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.pinyin.keyboard.MainActivity
 import com.pinyin.keyboard.engine.HanziDictionary
+import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
 import com.pinyin.keyboard.settings.KeyboardSettingsRepository
 import com.pinyin.keyboard.ui.theme.TecladoPinyinTheme
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PinyinInputMethodService :
     InputMethodService(),
@@ -50,6 +52,7 @@ class PinyinInputMethodService :
 
     private lateinit var settingsRepository: KeyboardSettingsRepository
     private val dictionary = HanziDictionary()
+    private val spanishAutocorrect = SpanishAutocorrectEngine()
     private lateinit var controller: PinyinImeController
 
     override fun onCreate() {
@@ -58,15 +61,23 @@ class PinyinInputMethodService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
         settingsRepository = KeyboardSettingsRepository(this)
-        controller = PinyinImeController(settingsRepository, dictionary)
+        controller = PinyinImeController(settingsRepository, dictionary, spanishAutocorrect)
 
         serviceScope.launch(Dispatchers.IO) {
             runCatching { dictionary.loadFromAssets(applicationContext) }
+            withContext(Dispatchers.Main.immediate) {
+                controller.onDictionariesLoaded(currentInputConnection)
+            }
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { spanishAutocorrect.loadFromAssets(applicationContext) }
+            withContext(Dispatchers.Main.immediate) {
+                controller.onDictionariesLoaded(currentInputConnection)
+            }
         }
     }
 
     override fun onCreateInputView(): View {
-        // Attach owners to decorView as well so Compose popups/overlays work inside IME windows
         window?.window?.decorView?.let { decor ->
             decor.setViewTreeLifecycleOwner(this)
             decor.setViewTreeViewModelStoreOwner(this)
@@ -100,6 +111,9 @@ class PinyinInputMethodService :
                         onToneVariantSelected = { controller.onToneVariantSelected(it, currentInputConnection) },
                         onUmlautTap = { controller.onUmlautConvertTap(currentInputConnection) },
                         onHanziSelected = { controller.onHanziCandidateSelected(it, currentInputConnection) },
+                        onSpanishSuggestionSelected = {
+                            controller.onSpanishSuggestionSelected(it, currentInputConnection)
+                        },
                         onOpenSettings = { openAppSettings() },
                     )
                 }

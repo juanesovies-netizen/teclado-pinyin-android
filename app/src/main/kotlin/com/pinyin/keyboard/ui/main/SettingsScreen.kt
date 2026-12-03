@@ -76,6 +76,7 @@ fun SettingsScreen(
     onRefreshImeStatus: () -> Unit,
     onSelectToneMode: (ToneInputMode) -> Unit,
     onToggleHanzi: (Boolean) -> Unit,
+    onToggleSpanishAutocorrect: (Boolean) -> Unit,
     onToggleSpacebarSwipe: (Boolean) -> Unit,
     onToggleNumberRow: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
@@ -201,9 +202,16 @@ fun SettingsScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingSwitchRow(
                         title = "Conversión a caracteres chinos (汉字)",
-                        subtitle = "Sugiere caracteres Hanzi mientras escribes Pinyin (sin conexión). También puedes alternarlo con un toque en la barra del teclado.",
+                        subtitle = "Sugiere caracteres y palabras Hanzi mientras escribes Pinyin (diccionario completo sin conexión).",
                         checked = settings.hanziConversionEnabled,
                         onCheckedChange = onToggleHanzi,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingSwitchRow(
+                        title = "Autocorrector en Español (al pulsar espacio)",
+                        subtitle = "Corrige automáticamente tildes, ñ y errores de escritura al pulsar la barra espaciadora. Borrar justo después deshace la corrección.",
+                        checked = settings.spanishAutocorrectEnabled,
+                        onCheckedChange = onToggleSpanishAutocorrect,
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
@@ -576,6 +584,7 @@ private fun SettingsScreenPreview() {
             onRefreshImeStatus = {},
             onSelectToneMode = {},
             onToggleHanzi = {},
+            onToggleSpanishAutocorrect = {},
             onToggleSpacebarSwipe = {},
             onToggleNumberRow = {},
             onToggleHaptic = {},

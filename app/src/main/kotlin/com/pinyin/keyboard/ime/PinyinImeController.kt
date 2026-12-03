@@ -6,6 +6,7 @@ import android.view.inputmethod.InputConnection
 import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.HanziDictionary
 import com.pinyin.keyboard.engine.PinyinToneEngine
+import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
 import com.pinyin.keyboard.settings.KeyboardLanguage
 import com.pinyin.keyboard.settings.KeyboardSettings
 import com.pinyin.keyboard.settings.KeyboardSettingsRepository
@@ -20,6 +21,11 @@ enum class ShiftState {
     CAPS_LOCK,
 }
 
+private data class AutocorrectUndoState(
+    val originalWord: String,
+    val correctedWithSpace: String,
+)
+
 data class KeyboardUiState(
     val language: KeyboardLanguage = KeyboardLanguage.PINYIN,
     val shiftState: ShiftState = ShiftState.OFF,
@@ -30,6 +36,9 @@ data class KeyboardUiState(
     val hanziCandidates: List<HanziCandidate> = emptyList(),
     val trailingSyllable: String = "",
     val toneVariants: List<String> = emptyList(),
+    val spanishCurrentWord: String = "",
+    val spanishSuggestions: List<String> = emptyList(),
+    val spanishAutoCorrection: String? = null,
     val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
 ) {
     val isUppercase: Boolean
@@ -39,6 +48,7 @@ data class KeyboardUiState(
 class PinyinImeController(
     private val settingsRepository: KeyboardSettingsRepository,
     private val dictionary: HanziDictionary,
+    private val spanishAutocorrect: SpanishAutocorrectEngine,
 ) {
     val settings: StateFlow<KeyboardSettings> = settingsRepository.settings
 
@@ -48,9 +58,11 @@ class PinyinImeController(
     val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
 
     private var lastShiftTapTimeMs: Long = 0L
+    private var pendingAutocorrectUndo: AutocorrectUndoState? = null
 
     fun onStartInput(editorInfo: EditorInfo?, ic: InputConnection?) {
         val action = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        pendingAutocorrectUndo = null
         _uiState.update {
             it.copy(
                 hanziComposing = "",
@@ -61,20 +73,30 @@ class PinyinImeController(
                 imeAction = action,
             )
         }
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun onFinishInput(ic: InputConnection?) {
+        pendingAutocorrectUndo = null
         commitComposingRaw(ic)
     }
 
     fun onSelectionChanged(ic: InputConnection?) {
         if (_uiState.value.hanziComposing.isEmpty()) {
-            refreshTrailingSyllable(ic)
+            refreshContextBeforeCursor(ic)
         }
     }
 
+    fun onDictionariesLoaded(ic: InputConnection?) {
+        if (_uiState.value.hanziComposing.isNotEmpty()) {
+            val candidates = dictionary.lookup(_uiState.value.hanziComposing)
+            _uiState.update { it.copy(hanziCandidates = candidates) }
+        }
+        refreshContextBeforeCursor(ic)
+    }
+
     fun switchLanguage(ic: InputConnection?) {
+        pendingAutocorrectUndo = null
         commitComposingRaw(ic)
         _uiState.update { current ->
             current.copy(
@@ -84,14 +106,15 @@ class PinyinImeController(
                 shiftState = ShiftState.OFF,
             )
         }
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun setLanguage(language: KeyboardLanguage, ic: InputConnection?) {
         if (_uiState.value.language == language) return
+        pendingAutocorrectUndo = null
         commitComposingRaw(ic)
         _uiState.update { it.copy(language = language, isSymbolMode = false, symbolPage = 0) }
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun toggleHanziConversion(ic: InputConnection?) {
@@ -100,7 +123,7 @@ class PinyinImeController(
             commitComposingRaw(ic)
         }
         settingsRepository.setHanziConversionEnabled(newEnabled)
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun onShiftTap() {
@@ -133,6 +156,7 @@ class PinyinImeController(
 
     fun onKeyInput(rawText: String, ic: InputConnection?) {
         if (ic == null || rawText.isEmpty()) return
+        pendingAutocorrectUndo = null
         val current = _uiState.value
         val currentSettings = settings.value
 
@@ -172,7 +196,21 @@ class PinyinImeController(
         // Standard direct commit (Spanish, symbols, or direct Pinyin with accents)
         ic.commitText(rawText, 1)
         consumeSingleShift()
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
+    }
+
+    fun onSpanishSuggestionSelected(suggestion: String, ic: InputConnection?) {
+        if (ic == null || suggestion.isEmpty()) return
+        pendingAutocorrectUndo = null
+        val currentWord = _uiState.value.spanishCurrentWord
+        ic.beginBatchEdit()
+        if (currentWord.isNotEmpty()) {
+            ic.deleteSurroundingText(currentWord.length, 0)
+        }
+        ic.commitText("$suggestion ", 1)
+        ic.endBatchEdit()
+        consumeSingleShift()
+        refreshContextBeforeCursor(ic)
     }
 
     fun onToneMarkTap(tone: Int, ic: InputConnection?) {
@@ -192,14 +230,14 @@ class PinyinImeController(
         val syllable = current.trailingSyllable
         if (syllable.isEmpty()) {
             ic.commitText(variant, 1)
-            refreshTrailingSyllable(ic)
+            refreshContextBeforeCursor(ic)
             return
         }
         ic.beginBatchEdit()
         ic.deleteSurroundingText(syllable.length, 0)
         ic.commitText(variant, 1)
         ic.endBatchEdit()
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun onUmlautConvertTap(ic: InputConnection?) {
@@ -213,7 +251,7 @@ class PinyinImeController(
         val syllable = current.trailingSyllable
         if (syllable.isEmpty()) {
             ic.commitText(if (current.isUppercase) "Ü" else "ü", 1)
-            refreshTrailingSyllable(ic)
+            refreshContextBeforeCursor(ic)
             return
         }
         val replaced = syllable.replace('v', 'ü').replace('V', 'Ü').replace('u', 'ü').replace('U', 'Ü')
@@ -222,7 +260,7 @@ class PinyinImeController(
             ic.deleteSurroundingText(syllable.length, 0)
             ic.commitText(replaced, 1)
             ic.endBatchEdit()
-            refreshTrailingSyllable(ic)
+            refreshContextBeforeCursor(ic)
         }
     }
 
@@ -257,13 +295,16 @@ class PinyinImeController(
                     hanziCandidates = emptyList(),
                 )
             }
-            refreshTrailingSyllable(ic)
+            refreshContextBeforeCursor(ic)
         }
     }
 
     fun onSpaceTap(ic: InputConnection?) {
         if (ic == null) return
         val current = _uiState.value
+        val currentSettings = settings.value
+
+        // 1. Hanzi composing -> commit top candidate
         if (current.hanziComposing.isNotEmpty()) {
             val top = current.hanziCandidates.firstOrNull()
             if (top != null) {
@@ -274,13 +315,43 @@ class PinyinImeController(
             }
             return
         }
+
+        // 2. Spanish Autocorrect on Space!
+        if (current.language == KeyboardLanguage.SPANISH &&
+            currentSettings.spanishAutocorrectEnabled &&
+            !current.isSymbolMode
+        ) {
+            val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+            val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
+            if (word.isNotEmpty()) {
+                val correction = current.spanishAutoCorrection?.takeIf { word == current.spanishCurrentWord }
+                    ?: spanishAutocorrect.suggest(word).autoCorrection
+                if (correction != null && correction != word) {
+                    val correctedWithSpace = "$correction "
+                    ic.beginBatchEdit()
+                    ic.deleteSurroundingText(word.length, 0)
+                    ic.commitText(correctedWithSpace, 1)
+                    ic.endBatchEdit()
+                    pendingAutocorrectUndo = AutocorrectUndoState(
+                        originalWord = word,
+                        correctedWithSpace = correctedWithSpace,
+                    )
+                    refreshContextBeforeCursor(ic)
+                    return
+                }
+            }
+        }
+
+        pendingAutocorrectUndo = null
         ic.commitText(" ", 1)
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun onBackspace(ic: InputConnection?) {
         if (ic == null) return
         val current = _uiState.value
+
+        // 1. Hanzi composing deletion
         if (current.hanziComposing.isNotEmpty()) {
             val shortened = current.hanziComposing.dropLast(1)
             if (shortened.isEmpty()) {
@@ -292,11 +363,26 @@ class PinyinImeController(
                         hanziCandidates = emptyList(),
                     )
                 }
-                refreshTrailingSyllable(ic)
+                refreshContextBeforeCursor(ic)
             } else {
                 updateComposing(shortened, ic)
             }
             return
+        }
+
+        // 2. Immediate undo of Spanish spacebar autocorrection (restores original typed word!)
+        val undo = pendingAutocorrectUndo
+        if (undo != null) {
+            pendingAutocorrectUndo = null
+            val before = ic.getTextBeforeCursor(undo.correctedWithSpace.length + 2, 0)?.toString().orEmpty()
+            if (before.endsWith(undo.correctedWithSpace)) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(undo.correctedWithSpace.length, 0)
+                ic.commitText(undo.originalWord, 1)
+                ic.endBatchEdit()
+                refreshContextBeforeCursor(ic)
+                return
+            }
         }
 
         val selected = ic.getSelectedText(0)
@@ -305,14 +391,14 @@ class PinyinImeController(
         } else {
             ic.deleteSurroundingText(1, 0)
         }
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     fun onEnter(ic: InputConnection?) {
         if (ic == null) return
+        pendingAutocorrectUndo = null
         val current = _uiState.value
         if (current.hanziComposing.isNotEmpty()) {
-            // Enter while composing commits the Pinyin string directly (super useful!)
             commitComposingRaw(ic)
             return
         }
@@ -329,7 +415,7 @@ class PinyinImeController(
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
         }
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
     }
 
     private fun applyToneBeforeCursor(tone: Int, ic: InputConnection): Boolean {
@@ -342,7 +428,7 @@ class PinyinImeController(
         ic.deleteSurroundingText(syllable.length, 0)
         ic.commitText(converted, 1)
         ic.endBatchEdit()
-        refreshTrailingSyllable(ic)
+        refreshContextBeforeCursor(ic)
         return true
     }
 
@@ -402,22 +488,43 @@ class PinyinImeController(
     }
 
     private fun formatComposingDisplay(composing: String): String {
-        // If user already typed tone diacritics, show directly; otherwise show segmented syllables with apostrophe.
         val hasTones = composing.any { PinyinToneEngine.extractToneNumber(it.toString()) in 1..4 }
         if (hasTones) return composing
         val segments = PinyinToneEngine.segmentPinyin(composing)
         return if (segments.size > 1) segments.joinToString("'") else composing
     }
 
-    private fun refreshTrailingSyllable(ic: InputConnection?) {
-        val before = ic?.getTextBeforeCursor(24, 0)?.toString().orEmpty()
-        val syllable = PinyinToneEngine.extractTrailingSyllable(before)
-        val variants = if (syllable.isNotEmpty()) PinyinToneEngine.allToneVariants(syllable) else emptyList()
-        _uiState.update {
-            it.copy(
-                trailingSyllable = syllable,
-                toneVariants = variants,
-            )
+    private fun refreshContextBeforeCursor(ic: InputConnection?) {
+        val before = ic?.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+        val lang = _uiState.value.language
+        if (lang == KeyboardLanguage.SPANISH) {
+            val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
+            val result = if (word.isNotEmpty() && settings.value.spanishAutocorrectEnabled) {
+                spanishAutocorrect.suggest(word)
+            } else {
+                com.pinyin.keyboard.engine.SpanishSuggestionResult(emptyList(), null)
+            }
+            _uiState.update {
+                it.copy(
+                    trailingSyllable = "",
+                    toneVariants = emptyList(),
+                    spanishCurrentWord = word,
+                    spanishSuggestions = result.suggestions,
+                    spanishAutoCorrection = result.autoCorrection,
+                )
+            }
+        } else {
+            val syllable = PinyinToneEngine.extractTrailingSyllable(before)
+            val variants = if (syllable.isNotEmpty()) PinyinToneEngine.allToneVariants(syllable) else emptyList()
+            _uiState.update {
+                it.copy(
+                    trailingSyllable = syllable,
+                    toneVariants = variants,
+                    spanishCurrentWord = "",
+                    spanishSuggestions = emptyList(),
+                    spanishAutoCorrection = null,
+                )
+            }
         }
     }
 

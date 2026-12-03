@@ -177,6 +177,7 @@ fun PinyinKeyboardScreen(
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
     onHanziSelected: (HanziCandidate) -> Unit,
+    onSpanishSuggestionSelected: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val palette = if (isSystemInDarkTheme()) DarkKeyboardPalette else LightKeyboardPalette
@@ -267,6 +268,10 @@ fun PinyinKeyboardScreen(
                 onHanziSelected = {
                     performKeyHaptic()
                     onHanziSelected(it)
+                },
+                onSpanishSuggestionSelected = {
+                    performKeyHaptic()
+                    onSpanishSuggestionSelected(it)
                 },
                 onToneMarkTap = {
                     performKeyHaptic()
@@ -436,6 +441,7 @@ private fun KeyboardToolbar(
     settings: KeyboardSettings,
     palette: KeyboardPalette,
     onHanziSelected: (HanziCandidate) -> Unit,
+    onSpanishSuggestionSelected: (String) -> Unit,
     onToneMarkTap: (Int) -> Unit,
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
@@ -551,9 +557,29 @@ private fun KeyboardToolbar(
                     )
                 }
 
+                // 4. Spanish autocorrect & suggestion chips
+                uiState.language == KeyboardLanguage.SPANISH &&
+                    settings.spanishAutocorrectEnabled &&
+                    uiState.spanishSuggestions.isNotEmpty() -> {
+                    uiState.spanishSuggestions.forEachIndexed { index, suggestion ->
+                        val isAutoTarget = index == 0 && suggestion == uiState.spanishAutoCorrection
+                        ToolbarChip(
+                            text = suggestion,
+                            highlighted = isAutoTarget,
+                            palette = palette,
+                            fontSizeSp = 14,
+                            onClick = { onSpanishSuggestionSelected(suggestion) },
+                        )
+                    }
+                }
+
                 else -> {
                     Text(
-                        text = "Español · Desliza espacio ⇄ Pinyin",
+                        text = if (settings.spanishAutocorrectEnabled) {
+                            "Español · Autocorrector activo"
+                        } else {
+                            "Español · Desliza espacio ⇄ Pinyin"
+                        },
                         color = palette.hintText,
                         fontSize = 12.sp,
                         maxLines = 1,

@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onSelectToneMode = { settingsRepository.setToneInputMode(it) },
                         onToggleHanzi = { settingsRepository.setHanziConversionEnabled(it) },
+                        onToggleSpanishAutocorrect = { settingsRepository.setSpanishAutocorrectEnabled(it) },
                         onToggleSpacebarSwipe = { settingsRepository.setSpacebarSwipeToSwitch(it) },
                         onToggleNumberRow = { settingsRepository.setShowNumberRow(it) },
                         onToggleHaptic = { settingsRepository.setHapticFeedback(it) },
