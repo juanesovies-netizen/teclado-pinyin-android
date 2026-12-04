@@ -14,7 +14,7 @@ Teclado personalizado para Android (Kotlin + Jetpack Compose + `InputMethodServi
   - Deslizando izquierda o derecha sobre la **barra espaciadora**.
   - Con el botón dedicado **`🌐 ES / PY`** (pulsación larga abre el selector de teclados del sistema).
 - **Autocorrector completo de Español (al pulsar espacio):** diccionario offline con más de **655,000 palabras válidas** (conjugaciones, plurales, tildes y `ñ`). Corrige automáticamente tildes faltantes (`tambien` → `también`, `espanol` → `español`, `manana` → `mañana`) y errores tipográficos (`porqeu` → `porque`, `tehclado` → `teclado`) al pulsar la barra espaciadora, con sugerencias en la barra superior y deshacer inmediato al pulsar Borrar.
-- **Conversión offline a caracteres chinos (汉字):** diccionario completo integrado (`assets/pinyin_dict.tsv.gz`) con **26,700+ caracteres individuales con tonos** y **228,900+ palabras, frases y modismos (成语)** ordenados por frecuencia real de uso, con soporte para filtrado exacto por tono (`ma1` → `妈`, `mǎ` → `马`). Activable desde Ajustes o con un toque en **`Pīnyīn / 汉字`** en la barra superior del teclado.
+- **Conversión offline a caracteres chinos (汉字):** diccionario completo integrado (`assets/pinyin_dict.gzbin`) con **26,700+ caracteres individuales con tonos** y **228,900+ palabras, frases y modismos (成语)** ordenados por frecuencia real de uso, con soporte para filtrado exacto por tono (`ma1` → `妈`, `mǎ` → `马`). Activable desde Ajustes o con un toque en **`Pīnyīn / 汉字`** en la barra superior del teclado.
 - **Zona de prueba integrada:** prueba todos los modos directamente dentro de la app.
 
 ## Descarga del APK
@@ -40,5 +40,5 @@ El APK generado queda en `app/build/outputs/apk/debug/app-debug.apk`.
 - `app/src/main/kotlin/com/pinyin/keyboard/ime/` — Servicio `PinyinInputMethodService`, controlador (`PinyinImeController`) y UI del teclado en Compose (`KeyboardView`).
 - `app/src/main/kotlin/com/pinyin/keyboard/settings/` — Preferencias reactivas (`KeyboardSettingsRepository`).
 - `app/src/main/kotlin/com/pinyin/keyboard/ui/main/` — Pantalla de configuración y zona de prueba (`SettingsScreen`).
-- `app/src/main/assets/es_dict.tsv.gz` — Diccionario offline de español (~655k palabras con frecuencias).
-- `app/src/main/assets/pinyin_dict.tsv.gz` — Diccionario offline Pinyin → Hanzi (~26.7k caracteres + ~228.9k palabras/frases).
+- `app/src/main/assets/es_dict.gzbin` — Diccionario offline de español (~655k palabras con frecuencias).
+- `app/src/main/assets/pinyin_dict.gzbin` — Diccionario offline Pinyin → Hanzi (~26.7k caracteres + ~228.9k palabras/frases).

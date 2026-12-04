@@ -47,10 +47,10 @@ class HanziDictionary {
     val singleSyllableCount: Int
         get() = syllableMap.size
 
-    fun loadFromAssets(context: Context, assetName: String = "pinyin_dict.tsv.gz") {
+    fun loadFromAssets(context: Context, assetName: String = "pinyin_dict.gzbin") {
         if (isLoaded) return
         context.assets.open(assetName).use { raw ->
-            loadFromStream(raw, isGzip = assetName.endsWith(".gz"))
+            loadFromStream(raw, isGzip = assetName.endsWith(".gz") || assetName.endsWith(".gzbin"))
         }
     }
 

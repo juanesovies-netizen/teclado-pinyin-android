@@ -2,6 +2,7 @@ package com.pinyin.keyboard.ime
 
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -65,12 +66,14 @@ class PinyinInputMethodService :
 
         serviceScope.launch(Dispatchers.IO) {
             runCatching { dictionary.loadFromAssets(applicationContext) }
+                .onFailure { Log.e("PinyinIME", "Failed to load Chinese dictionary", it) }
             withContext(Dispatchers.Main.immediate) {
                 controller.onDictionariesLoaded(currentInputConnection)
             }
         }
         serviceScope.launch(Dispatchers.IO) {
             runCatching { spanishAutocorrect.loadFromAssets(applicationContext) }
+                .onFailure { Log.e("PinyinIME", "Failed to load Spanish dictionary", it) }
             withContext(Dispatchers.Main.immediate) {
                 controller.onDictionariesLoaded(currentInputConnection)
             }

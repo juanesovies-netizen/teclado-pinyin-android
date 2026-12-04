@@ -17,8 +17,8 @@ class HanziDictionaryTest {
         fun setUpClass() {
             dictionary = HanziDictionary()
             val assetFile = listOf(
-                File("src/main/assets/pinyin_dict.tsv.gz"),
-                File("app/src/main/assets/pinyin_dict.tsv.gz"),
+                File("src/main/assets/pinyin_dict.gzbin"),
+                File("app/src/main/assets/pinyin_dict.gzbin"),
             ).first { it.exists() }
             FileInputStream(assetFile).use { stream ->
                 dictionary.loadFromStream(stream, isGzip = true)

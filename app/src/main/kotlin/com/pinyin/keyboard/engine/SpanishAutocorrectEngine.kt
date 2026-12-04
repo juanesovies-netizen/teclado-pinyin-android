@@ -45,10 +45,10 @@ class SpanishAutocorrectEngine {
     val wordCount: Int
         get() = validWords.size
 
-    fun loadFromAssets(context: Context, assetName: String = "es_dict.tsv.gz") {
+    fun loadFromAssets(context: Context, assetName: String = "es_dict.gzbin") {
         if (isLoaded) return
         context.assets.open(assetName).use { raw ->
-            loadFromStream(raw, isGzip = assetName.endsWith(".gz"))
+            loadFromStream(raw, isGzip = assetName.endsWith(".gz") || assetName.endsWith(".gzbin"))
         }
     }
 

@@ -18,8 +18,8 @@ class SpanishAutocorrectEngineTest {
         fun setUpClass() {
             engine = SpanishAutocorrectEngine()
             val assetFile = listOf(
-                File("src/main/assets/es_dict.tsv.gz"),
-                File("app/src/main/assets/es_dict.tsv.gz"),
+                File("src/main/assets/es_dict.gzbin"),
+                File("app/src/main/assets/es_dict.gzbin"),
             ).first { it.exists() }
             FileInputStream(assetFile).use { stream ->
                 engine.loadFromStream(stream, isGzip = true)
