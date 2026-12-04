@@ -2,14 +2,13 @@ package com.pinyin.keyboard.ime
 
 import android.view.HapticFeedbackConstants
 import android.view.inputmethod.EditorInfo
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,15 +26,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Done
-import androidx.compose.material.icons.rounded.KeyboardCapslock
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -69,6 +71,7 @@ import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.PinyinToneEngine
 import com.pinyin.keyboard.settings.KeyboardLanguage
 import com.pinyin.keyboard.settings.KeyboardSettings
+import com.pinyin.keyboard.settings.KeyboardThemeMode
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -76,6 +79,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class KeyboardPalette(
+    val borderless: Boolean,
     val background: Color,
     val toolbarBackground: Color,
     val keyBackground: Color,
@@ -86,6 +90,7 @@ private data class KeyboardPalette(
     val actionKeyContent: Color,
     val keyText: Color,
     val hintText: Color,
+    val chevronText: Color,
     val chipBackground: Color,
     val chipActiveBackground: Color,
     val chipActiveText: Color,
@@ -95,7 +100,52 @@ private data class KeyboardPalette(
     val divider: Color,
 )
 
+private val OledBlackPalette = KeyboardPalette(
+    borderless = true,
+    background = Color(0xFF000000),
+    toolbarBackground = Color(0xFF000000),
+    keyBackground = Color.Transparent,
+    keyPressed = Color(0xFF222222),
+    specialKeyBackground = Color.Transparent,
+    specialKeyPressed = Color(0xFF222222),
+    actionKeyBackground = Color.Transparent,
+    actionKeyContent = Color(0xFFFFFFFF),
+    keyText = Color(0xFFFFFFFF),
+    hintText = Color(0xFF8C8C8C),
+    chevronText = Color(0xFF7A7A7A),
+    chipBackground = Color.Transparent,
+    chipActiveBackground = Color(0xFF1A2A3A),
+    chipActiveText = Color(0xFF7CC4FA),
+    popupBackground = Color(0xFF1C1C1E),
+    popupHighlight = Color(0xFF3A7BD5),
+    popupHighlightText = Color(0xFFFFFFFF),
+    divider = Color(0xFF262626),
+)
+
+private val DarkKeyboardPalette = KeyboardPalette(
+    borderless = false,
+    background = Color(0xFF14171C),
+    toolbarBackground = Color(0xFF1A1F26),
+    keyBackground = Color(0xFF29303A),
+    keyPressed = Color(0xFF3C4655),
+    specialKeyBackground = Color(0xFF20262F),
+    specialKeyPressed = Color(0xFF323B48),
+    actionKeyBackground = Color(0xFF4BA0D0),
+    actionKeyContent = Color(0xFF071E2C),
+    keyText = Color(0xFFF2F5F8),
+    hintText = Color(0xFF8F9CA9),
+    chevronText = Color(0xFF7E8C9A),
+    chipBackground = Color(0xFF272F39),
+    chipActiveBackground = Color(0xFF4BA0D0),
+    chipActiveText = Color(0xFF071E2C),
+    popupBackground = Color(0xFF2D3540),
+    popupHighlight = Color(0xFF4BA0D0),
+    popupHighlightText = Color(0xFF071E2C),
+    divider = Color(0xFF2E3742),
+)
+
 private val LightKeyboardPalette = KeyboardPalette(
+    borderless = false,
     background = Color(0xFFE7ECF2),
     toolbarBackground = Color(0xFFF3F6FA),
     keyBackground = Color(0xFFFFFFFF),
@@ -106,6 +156,7 @@ private val LightKeyboardPalette = KeyboardPalette(
     actionKeyContent = Color(0xFFFFFFFF),
     keyText = Color(0xFF171C22),
     hintText = Color(0xFF6A7785),
+    chevronText = Color(0xFF7B8896),
     chipBackground = Color(0xFFE1E9F1),
     chipActiveBackground = Color(0xFF005B7F),
     chipActiveText = Color(0xFFFFFFFF),
@@ -113,26 +164,6 @@ private val LightKeyboardPalette = KeyboardPalette(
     popupHighlight = Color(0xFF005B7F),
     popupHighlightText = Color(0xFFFFFFFF),
     divider = Color(0xFFD0D9E3),
-)
-
-private val DarkKeyboardPalette = KeyboardPalette(
-    background = Color(0xFF15191E),
-    toolbarBackground = Color(0xFF1C2128),
-    keyBackground = Color(0xFF2B313A),
-    keyPressed = Color(0xFF3E4856),
-    specialKeyBackground = Color(0xFF212730),
-    specialKeyPressed = Color(0xFF343D4A),
-    actionKeyBackground = Color(0xFF53A8D8),
-    actionKeyContent = Color(0xFF08202E),
-    keyText = Color(0xFFF0F4F8),
-    hintText = Color(0xFF8F9CA9),
-    chipBackground = Color(0xFF2A323C),
-    chipActiveBackground = Color(0xFF53A8D8),
-    chipActiveText = Color(0xFF08202E),
-    popupBackground = Color(0xFF2F3742),
-    popupHighlight = Color(0xFF53A8D8),
-    popupHighlightText = Color(0xFF08202E),
-    divider = Color(0xFF2C343F),
 )
 
 private data class AccentPopupState(
@@ -159,6 +190,10 @@ private val SYMBOLS_PAGE_2_ROW_1 = listOf("~", "`", "|", "•", "√", "π", "÷
 private val SYMBOLS_PAGE_2_ROW_2 = listOf("£", "€", "¥", "¢", "^", "°", "=", "[", "]", "\\")
 private val SYMBOLS_PAGE_2_ROW_3 = listOf("，", "。", "、", "？", "！", "「", "」", "<", ">")
 
+private val ROW_HEIGHT = 54.dp
+private val NUMBER_ROW_HEIGHT = 46.dp
+private val TOOLBAR_HEIGHT = 44.dp
+
 @Composable
 fun PinyinKeyboardScreen(
     uiState: KeyboardUiState,
@@ -181,12 +216,16 @@ fun PinyinKeyboardScreen(
     onChineseNextWordSelected: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val palette = if (isSystemInDarkTheme()) DarkKeyboardPalette else LightKeyboardPalette
+    val palette = when (settings.themeMode) {
+        KeyboardThemeMode.OLED_BLACK -> OledBlackPalette
+        KeyboardThemeMode.DARK -> DarkKeyboardPalette
+        KeyboardThemeMode.LIGHT -> LightKeyboardPalette
+    }
     val view = LocalView.current
     val density = LocalDensity.current
 
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var rootWidthPx by remember { mutableIntStateOf(0) }
+    var rootWidthPx by rememberIntState(0)
     var popupState by remember { mutableStateOf<AccentPopupState?>(null) }
 
     fun performKeyHaptic(isLongPress: Boolean = false) {
@@ -246,6 +285,10 @@ fun PinyinKeyboardScreen(
         }
     }
 
+    val rowGap = if (palette.borderless) 2.dp else 5.dp
+    val keyGap = if (palette.borderless) 0.dp else 4.dp
+    val sidePad = if (palette.borderless) 2.dp else 4.dp
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -259,9 +302,9 @@ fun PinyinKeyboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 4.dp),
         ) {
-            // Top Smart Bar: Hanzi candidates / Pinyin Tone Bar / Quick mode & settings
+            // Top Smart Bar: Suggestions / Hanzi candidates / Tone Bar / Quick mode & settings
             KeyboardToolbar(
                 uiState = uiState,
                 settings = settings,
@@ -300,9 +343,7 @@ fun PinyinKeyboardScreen(
                 },
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Optional Number Row (also shown automatically when Number-to-Tone mode is active)
+            // Number Row (1 2 3 4 5 6 7 8 9 0) — aligned 1:1 with q..p
             val showNumbers = !uiState.isSymbolMode && (
                 settings.showNumberRow ||
                     (uiState.language == KeyboardLanguage.PINYIN && settings.toneInputMode.supportsNumberToTone)
@@ -311,9 +352,9 @@ fun PinyinKeyboardScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .height(NUMBER_ROW_HEIGHT)
+                        .padding(horizontal = sidePad),
+                    horizontalArrangement = Arrangement.spacedBy(keyGap),
                 ) {
                     NUMBER_ROW.forEach { digit ->
                         val isToneKey = uiState.language == KeyboardLanguage.PINYIN &&
@@ -333,7 +374,7 @@ fun PinyinKeyboardScreen(
                             variants = emptyList(),
                             palette = palette,
                             rootCoords = rootCoords,
-                            compact = true,
+                            fontSizeSp = 19,
                             onTap = {
                                 performKeyHaptic()
                                 onKeyInput(digit)
@@ -344,7 +385,7 @@ fun PinyinKeyboardScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(rowGap))
             }
 
             if (uiState.isSymbolMode) {
@@ -352,6 +393,9 @@ fun PinyinKeyboardScreen(
                     symbolPage = uiState.symbolPage,
                     palette = palette,
                     rootCoords = rootCoords,
+                    sidePad = sidePad,
+                    keyGap = keyGap,
+                    rowGap = rowGap,
                     onKeyInput = {
                         performKeyHaptic()
                         onKeyInput(it)
@@ -374,6 +418,9 @@ fun PinyinKeyboardScreen(
                     settings = settings,
                     palette = palette,
                     rootCoords = rootCoords,
+                    sidePad = sidePad,
+                    keyGap = keyGap,
+                    rowGap = rowGap,
                     onKeyInput = {
                         performKeyHaptic()
                         onKeyInput(it)
@@ -392,14 +439,16 @@ fun PinyinKeyboardScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(rowGap))
 
-            // Bottom Control Row: ?123 | Language Globe | Spacebar (Swipeable) | , . | Enter
+            // Bottom Control Row: 123 | 🌐 | , | < Español / Pīnyīn > | . (¿) | ↵
             BottomRow(
                 uiState = uiState,
                 settings = settings,
                 palette = palette,
                 rootCoords = rootCoords,
+                sidePad = sidePad,
+                keyGap = keyGap,
                 onToggleSymbols = {
                     performKeyHaptic()
                     onToggleSymbols()
@@ -441,6 +490,9 @@ fun PinyinKeyboardScreen(
 }
 
 @Composable
+private fun rememberIntState(initial: Int) = remember { mutableIntStateOf(initial) }
+
+@Composable
 private fun KeyboardToolbar(
     uiState: KeyboardUiState,
     settings: KeyboardSettings,
@@ -457,26 +509,25 @@ private fun KeyboardToolbar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(TOOLBAR_HEIGHT)
             .background(palette.toolbarBackground)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Center/Left scrollable area
+        // Center/Left scrollable suggestion / tone strip
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (palette.borderless) 4.dp else 6.dp),
         ) {
             when {
                 // 1. Active Hanzi composition candidates
                 uiState.language == KeyboardLanguage.PINYIN &&
                     settings.hanziConversionEnabled &&
                     uiState.hanziComposing.isNotEmpty() -> {
-                    // Composing badge
                     Text(
                         text = uiState.hanziComposingDisplay,
                         color = palette.hintText,
@@ -496,14 +547,14 @@ private fun KeyboardToolbar(
                                 text = candidate.hanzi,
                                 highlighted = index == 0,
                                 palette = palette,
-                                fontSizeSp = 18,
+                                fontSizeSp = 19,
                                 onClick = { onHanziSelected(candidate) },
                             )
                         }
                     }
                 }
 
-                // 2. Pinyin Tone Bar mode (when actively typing a syllable in Tone Bar / Combined mode)
+                // 2. Pinyin Tone Bar mode (when actively typing a syllable)
                 uiState.language == KeyboardLanguage.PINYIN &&
                     settings.toneInputMode.supportsToneBar &&
                     uiState.toneVariants.isNotEmpty() -> {
@@ -512,7 +563,7 @@ private fun KeyboardToolbar(
                             text = variant,
                             highlighted = false,
                             palette = palette,
-                            fontSizeSp = 16,
+                            fontSizeSp = 17,
                             onClick = { onToneVariantSelected(variant) },
                         )
                     }
@@ -523,7 +574,7 @@ private fun KeyboardToolbar(
                             text = "ü",
                             highlighted = false,
                             palette = palette,
-                            fontSizeSp = 15,
+                            fontSizeSp = 16,
                             onClick = onUmlautTap,
                         )
                     }
@@ -533,7 +584,7 @@ private fun KeyboardToolbar(
                 uiState.language == KeyboardLanguage.PINYIN &&
                     settings.nextWordPredictionsEnabled &&
                     uiState.chineseNextSuggestions.isNotEmpty() -> {
-                    val chipFontSize = if (settings.hanziConversionEnabled) 17 else 14
+                    val chipFontSize = if (settings.hanziConversionEnabled) 18 else 16
                     uiState.chineseNextSuggestions.forEach { suggestion ->
                         ToolbarChip(
                             text = suggestion,
@@ -545,7 +596,7 @@ private fun KeyboardToolbar(
                     }
                 }
 
-                // 4. Pinyin Tone Bar idle tone marks when no next-word predictions apply
+                // 4. Pinyin Tone Bar idle tone marks
                 uiState.language == KeyboardLanguage.PINYIN && settings.toneInputMode.supportsToneBar -> {
                     listOf("ˉ" to 1, "ˊ" to 2, "ˇ" to 3, "ˋ" to 4).forEach { (mark, tone) ->
                         ToolbarChip(
@@ -560,7 +611,7 @@ private fun KeyboardToolbar(
                         text = "ü",
                         highlighted = false,
                         palette = palette,
-                        fontSizeSp = 15,
+                        fontSizeSp = 16,
                         onClick = onUmlautTap,
                     )
                 }
@@ -568,29 +619,37 @@ private fun KeyboardToolbar(
                 // 5. Informational status hint in Pinyin mode
                 uiState.language == KeyboardLanguage.PINYIN -> {
                     val hintText = when {
-                        settings.hanziConversionEnabled -> "Escribe Pinyin → 汉字"
-                        settings.toneInputMode.supportsNumberToTone -> "Ej: ni3 → nǐ · lv4 → lǜ"
-                        else -> "Mantén pulsada una vocal (a e i o u v)"
+                        settings.hanziConversionEnabled -> "Pinyin → 汉字"
+                        settings.toneInputMode.supportsNumberToTone -> "ni3 → nǐ · lv4 → lǜ"
+                        else -> "Mantén vocal (a e i o u v)"
                     }
                     Text(
                         text = hintText,
                         color = palette.hintText,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
 
-                // 6. Spanish autocorrect & next-word suggestion chips
+                // 6. Spanish autocorrect & next-word suggestion chips (SwiftKey-style clean text bar)
                 uiState.language == KeyboardLanguage.SPANISH &&
                     uiState.spanishSuggestions.isNotEmpty() -> {
-                    uiState.spanishSuggestions.forEach { chip ->
+                    uiState.spanishSuggestions.forEachIndexed { idx, chip ->
+                        if (palette.borderless && idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .background(palette.divider),
+                            )
+                        }
                         ToolbarChip(
                             text = chip.text,
                             highlighted = chip.isAutocorrect,
                             palette = palette,
-                            fontSizeSp = 14,
+                            fontSizeSp = 16,
                             onClick = { onSpanishSuggestionSelected(chip) },
                         )
                     }
@@ -598,13 +657,9 @@ private fun KeyboardToolbar(
 
                 else -> {
                     Text(
-                        text = if (settings.spanishAutocorrectEnabled) {
-                            "Español · Autocorrector activo"
-                        } else {
-                            "Español · Desliza espacio ⇄ Pinyin"
-                        },
+                        text = "Español",
                         color = palette.hintText,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 6.dp),
@@ -613,7 +668,7 @@ private fun KeyboardToolbar(
             }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
         // Right quick controls: Pinyin/Hanzi toggle pill (when in Pinyin) + Settings gear
         if (uiState.language == KeyboardLanguage.PINYIN) {
@@ -624,21 +679,21 @@ private fun KeyboardToolbar(
                 fontSizeSp = 13,
                 onClick = onToggleHanzi,
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(2.dp))
         }
 
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onOpenSettings),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Settings,
+                imageVector = Icons.Outlined.Settings,
                 contentDescription = "Ajustes",
                 tint = palette.hintText,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(19.dp),
             )
         }
     }
@@ -652,21 +707,25 @@ private fun ToolbarChip(
     fontSizeSp: Int,
     onClick: () -> Unit,
 ) {
-    val bg = if (highlighted) palette.chipActiveBackground else palette.chipBackground
+    val bg = when {
+        highlighted -> palette.chipActiveBackground
+        palette.borderless -> Color.Transparent
+        else -> palette.chipBackground
+    }
     val fg = if (highlighted) palette.chipActiveText else palette.keyText
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = if (palette.borderless) 12.dp else 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             color = fg,
             fontSize = fontSizeSp.sp,
-            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
         )
     }
@@ -678,6 +737,9 @@ private fun AlphaKeyboardBody(
     settings: KeyboardSettings,
     palette: KeyboardPalette,
     rootCoords: LayoutCoordinates?,
+    sidePad: androidx.compose.ui.unit.Dp,
+    keyGap: androidx.compose.ui.unit.Dp,
+    rowGap: androidx.compose.ui.unit.Dp,
     onKeyInput: (String) -> Unit,
     onShiftTap: () -> Unit,
     onBackspace: () -> Unit,
@@ -698,37 +760,27 @@ private fun AlphaKeyboardBody(
         }
     }
 
+    // Keep Spanish keys ultra-clean like the reference SwiftKey screenshots; show subtle tone hint on Pinyin vowels
     fun hintFor(baseKey: String): String? {
-        if (!allowLongPress) return null
-        return if (isPinyin) {
-            when (baseKey) {
-                "a" -> "ā"
-                "e" -> "ē"
-                "i" -> "ī"
-                "o" -> "ō"
-                "u" -> "ū"
-                "v" -> "ü"
-                else -> null
-            }
-        } else {
-            when (baseKey) {
-                "a" -> "á"
-                "e" -> "é"
-                "i" -> "í"
-                "o" -> "ó"
-                "u" -> "ú"
-                else -> null
-            }
+        if (!allowLongPress || !isPinyin) return null
+        return when (baseKey) {
+            "a" -> "ā"
+            "e" -> "ē"
+            "i" -> "ī"
+            "o" -> "ō"
+            "u" -> "ū"
+            "v" -> "ü"
+            else -> null
         }
     }
 
-    // Row 1: Q W E R T Y U I O P
+    // Row 1: q w e r t y u i o p (10 equal columns)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         QWERTY_ROW_1.forEach { baseKey ->
             val display = if (uppercase) baseKey.uppercase() else baseKey
@@ -746,16 +798,16 @@ private fun AlphaKeyboardBody(
         }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(rowGap))
 
-    // Row 2: A S D F G H J K L [Ñ]
+    // Row 2: a s d f g h j k l [ñ]
     val row2Keys = if (isPinyin) PINYIN_ROW_2 else SPANISH_ROW_2
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = if (isPinyin) 18.dp else 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = if (isPinyin) 18.dp else sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         row2Keys.forEach { baseKey ->
             val display = if (uppercase) baseKey.uppercase() else baseKey
@@ -773,15 +825,15 @@ private fun AlphaKeyboardBody(
         }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(rowGap))
 
-    // Row 3: Shift | Z X C V B N M | Backspace
+    // Row 3: Shift (1.5) | z x c v b n m (7 x 1.0) | Backspace (1.5) -> total 10.0!
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         ShiftKey(
             shiftState = uiState.shiftState,
@@ -814,6 +866,9 @@ private fun SymbolsKeyboardBody(
     symbolPage: Int,
     palette: KeyboardPalette,
     rootCoords: LayoutCoordinates?,
+    sidePad: androidx.compose.ui.unit.Dp,
+    keyGap: androidx.compose.ui.unit.Dp,
+    rowGap: androidx.compose.ui.unit.Dp,
     onKeyInput: (String) -> Unit,
     onBackspace: () -> Unit,
     onToggleSymbolPage: () -> Unit,
@@ -828,9 +883,9 @@ private fun SymbolsKeyboardBody(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         row1.forEach { sym ->
             CharacterKey(
@@ -847,14 +902,14 @@ private fun SymbolsKeyboardBody(
         }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(rowGap))
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         row2.forEach { sym ->
             CharacterKey(
@@ -871,14 +926,14 @@ private fun SymbolsKeyboardBody(
         }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(rowGap))
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         SpecialTextKey(
             label = if (symbolPage == 0) "=\\<" else "123",
@@ -912,6 +967,8 @@ private fun BottomRow(
     settings: KeyboardSettings,
     palette: KeyboardPalette,
     rootCoords: LayoutCoordinates?,
+    sidePad: androidx.compose.ui.unit.Dp,
+    keyGap: androidx.compose.ui.unit.Dp,
     onToggleSymbols: () -> Unit,
     onSwitchLanguage: () -> Unit,
     onShowSystemImePicker: () -> Unit,
@@ -925,31 +982,32 @@ private fun BottomRow(
     val isChinesePunct = uiState.language == KeyboardLanguage.PINYIN && settings.hanziConversionEnabled
     val comma = if (isChinesePunct) "，" else ","
     val period = if (isChinesePunct) "。" else "."
+    val periodHint = if (isChinesePunct) "？" else "¿"
     val periodVariants = if (isChinesePunct) {
         listOf("。", "？", "！", "、", "…", ".")
     } else {
-        listOf(".", "?", "!", "¿", "¡", "…")
+        listOf("¿", "?", "¡", "!", "…", ".")
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(ROW_HEIGHT)
+            .padding(horizontal = sidePad),
+        horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
-        // ?123 / ABC toggle
+        // 123 / ABC toggle
         SpecialTextKey(
-            label = if (uiState.isSymbolMode) "ABC" else "?123",
-            weight = 1.35f,
+            label = if (uiState.isSymbolMode) "ABC" else "123",
+            weight = 1.15f,
             palette = palette,
             onClick = onToggleSymbols,
         )
 
-        // Language switch key (tap = ES ⇄ Pinyin, long-press = Android IME picker)
+        // Language switch key (SwiftKey emoji-key position; tap = ES ⇄ Pinyin, long-press = Android IME picker)
         LanguageSwitchKey(
             language = uiState.language,
-            weight = 1.15f,
+            weight = 0.95f,
             palette = palette,
             onTap = onSwitchLanguage,
             onLongPress = onShowSystemImePicker,
@@ -963,42 +1021,45 @@ private fun BottomRow(
             palette = palette,
             rootCoords = rootCoords,
             weight = 0.85f,
+            fontSizeSp = 21,
             onTap = { onKeyInput(comma) },
             onShowPopup = onShowPopup,
             onUpdatePopup = onUpdatePopup,
             onDismissPopup = onDismissPopup,
         )
 
-        // Spacebar with Left/Right Swipe to switch Español ⇄ Pinyin
+        // Wide SwiftKey-style Spacebar with < label > chevrons and horizontal swipe
         SpacebarKey(
             language = uiState.language,
             hanziActive = uiState.language == KeyboardLanguage.PINYIN && settings.hanziConversionEnabled,
             swipeEnabled = settings.spacebarSwipeToSwitch,
             palette = palette,
-            weight = 3.8f,
+            weight = 4.1f,
             onSpace = onSpace,
             onSwipeSwitch = onSwitchLanguage,
         )
 
-        // Period with long-press punctuation
+        // Period with centered top "¿" / "？" hint just like reference screenshot
         CharacterKey(
             label = period,
-            hint = null,
+            hint = periodHint,
+            centerTopHint = true,
             variants = periodVariants,
             palette = palette,
             rootCoords = rootCoords,
             weight = 0.85f,
+            fontSizeSp = 22,
             onTap = { onKeyInput(period) },
             onShowPopup = onShowPopup,
             onUpdatePopup = onUpdatePopup,
             onDismissPopup = onDismissPopup,
         )
 
-        // Enter / Action key
+        // Enter / Return key
         EnterActionKey(
             imeAction = uiState.imeAction,
             hasComposing = uiState.hanziComposing.isNotEmpty(),
-            weight = 1.55f,
+            weight = 1.45f,
             palette = palette,
             onClick = onEnter,
         )
@@ -1013,7 +1074,8 @@ private fun RowScope.CharacterKey(
     palette: KeyboardPalette,
     rootCoords: LayoutCoordinates?,
     weight: Float = 1f,
-    compact: Boolean = false,
+    fontSizeSp: Int = 22,
+    centerTopHint: Boolean = false,
     onTap: () -> Unit,
     onShowPopup: (Rect, List<String>) -> Unit,
     onUpdatePopup: (Float) -> Unit,
@@ -1030,89 +1092,106 @@ private fun RowScope.CharacterKey(
     val currentOnDismissPopup by rememberUpdatedState(onDismissPopup)
 
     val bgColor = if (isPressed) palette.keyPressed else palette.keyBackground
+    val keyModifier = Modifier
+        .weight(weight)
+        .fillMaxHeight()
+        .onGloballyPositioned { coords ->
+            rootCoords?.let { root ->
+                if (root.isAttached && coords.isAttached) {
+                    keyRect = root.localBoundingBoxOf(coords, clipBounds = false)
+                }
+            }
+        }
+        .then(
+            if (palette.borderless) {
+                Modifier
+                    .padding(horizontal = 1.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+            } else {
+                Modifier
+                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(7.dp), clip = false)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(bgColor)
+            }
+        )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
-            .fillMaxHeight()
-            .onGloballyPositioned { coords ->
-                rootCoords?.let { root ->
-                    if (root.isAttached && coords.isAttached) {
-                        keyRect = root.localBoundingBoxOf(coords, clipBounds = false)
+        modifier = keyModifier.pointerInput(label) {
+            val dragStartThresholdPx = with(density) { 8.dp.toPx() }
+            coroutineScope {
+                val gestureScope = this
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    var popupActive = false
+                    var movedAfterPopup = false
+                    val downX = down.position.x
+                    val longPressJob = gestureScope.launch {
+                        delay(320L)
+                        if (currentVariants.isNotEmpty() && keyRect != Rect.Zero) {
+                            popupActive = true
+                            currentOnShowPopup(keyRect, currentVariants)
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                longPressJob.cancel()
+                                if (popupActive) {
+                                    currentOnDismissPopup(true)
+                                } else {
+                                    currentOnTap()
+                                }
+                                break
+                            } else if (popupActive) {
+                                change.consume()
+                                if (!movedAfterPopup && abs(change.position.x - downX) > dragStartThresholdPx) {
+                                    movedAfterPopup = true
+                                }
+                                if (movedAfterPopup) {
+                                    currentOnUpdatePopup(keyRect.left + change.position.x)
+                                }
+                            }
+                        }
+                    } finally {
+                        longPressJob.cancel()
+                        isPressed = false
+                        if (popupActive) {
+                            currentOnDismissPopup(false)
+                        }
                     }
                 }
             }
-            .shadow(elevation = 1.dp, shape = RoundedCornerShape(7.dp), clip = false)
-            .clip(RoundedCornerShape(7.dp))
-            .background(bgColor)
-            .pointerInput(label) {
-                val dragStartThresholdPx = with(density) { 8.dp.toPx() }
-                coroutineScope {
-                    val gestureScope = this
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        isPressed = true
-                        var popupActive = false
-                        var movedAfterPopup = false
-                        val downX = down.position.x
-                        val longPressJob = gestureScope.launch {
-                            delay(320L)
-                            if (currentVariants.isNotEmpty() && keyRect != Rect.Zero) {
-                                popupActive = true
-                                currentOnShowPopup(keyRect, currentVariants)
-                            }
-                        }
-
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    longPressJob.cancel()
-                                    if (popupActive) {
-                                        currentOnDismissPopup(true)
-                                    } else {
-                                        currentOnTap()
-                                    }
-                                    break
-                                } else if (popupActive) {
-                                    change.consume()
-                                    if (!movedAfterPopup && abs(change.position.x - downX) > dragStartThresholdPx) {
-                                        movedAfterPopup = true
-                                    }
-                                    if (movedAfterPopup) {
-                                        currentOnUpdatePopup(keyRect.left + change.position.x)
-                                    }
-                                }
-                            }
-                        } finally {
-                            longPressJob.cancel()
-                            isPressed = false
-                            if (popupActive) {
-                                currentOnDismissPopup(false)
-                            }
-                        }
-                    }
-                }
-            },
+        },
         contentAlignment = Alignment.Center,
     ) {
         if (hint != null) {
             Text(
                 text = hint,
                 color = palette.hintText,
-                fontSize = 10.sp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 1.dp, end = 4.dp),
+                fontSize = if (centerTopHint) 11.sp else 9.sp,
+                modifier = if (centerTopHint) {
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 4.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 3.dp, end = 4.dp)
+                },
             )
         }
         Text(
             text = label,
             color = palette.keyText,
-            fontSize = if (compact) 16.sp else 20.sp,
+            fontSize = fontSizeSp.sp,
             fontWeight = FontWeight.Normal,
             textAlign = TextAlign.Center,
+            modifier = if (centerTopHint) Modifier.padding(top = 6.dp) else Modifier,
         )
     }
 }
@@ -1124,34 +1203,53 @@ private fun RowScope.ShiftKey(
     onClick: () -> Unit,
 ) {
     val active = shiftState != ShiftState.OFF
-    val bgColor by animateColorAsState(
-        targetValue = if (active) palette.chipActiveBackground else palette.specialKeyBackground,
-        label = "shiftBg",
-    )
-    val contentColor = if (active) palette.chipActiveText else palette.keyText
+    val bgColor = if (!palette.borderless && active) palette.chipActiveBackground else palette.specialKeyBackground
+    val iconColor = when {
+        palette.borderless -> palette.keyText
+        active -> palette.chipActiveText
+        else -> palette.keyText
+    }
 
     Box(
         modifier = Modifier
-            .weight(1.45f)
+            .weight(1.5f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Rounded.KeyboardCapslock,
-                contentDescription = "Mayúsculas",
-                tint = contentColor,
-                modifier = Modifier.size(22.dp),
-            )
+        // Custom SwiftKey-style hollow upward Shift arrow (filled when active, underlined when Caps Lock)
+        Canvas(modifier = Modifier.size(24.dp)) {
+            val w = size.width
+            val h = size.height
+            val arrowPath = Path().apply {
+                moveTo(w * 0.50f, h * 0.14f)
+                lineTo(w * 0.88f, h * 0.54f)
+                lineTo(w * 0.68f, h * 0.54f)
+                lineTo(w * 0.68f, h * 0.78f)
+                lineTo(w * 0.32f, h * 0.78f)
+                lineTo(w * 0.32f, h * 0.54f)
+                lineTo(w * 0.12f, h * 0.54f)
+                close()
+            }
+            if (active) {
+                drawPath(path = arrowPath, color = iconColor, style = Fill)
+            } else {
+                drawPath(
+                    path = arrowPath,
+                    color = iconColor,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
             if (shiftState == ShiftState.CAPS_LOCK) {
-                Box(
-                    modifier = Modifier
-                        .width(12.dp)
-                        .height(2.dp)
-                        .background(contentColor, RoundedCornerShape(1.dp)),
+                drawLine(
+                    color = iconColor,
+                    start = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.92f),
+                    end = androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.92f),
+                    strokeWidth = 2.2.dp.toPx(),
+                    cap = StrokeCap.Round,
                 )
             }
         }
@@ -1169,9 +1267,10 @@ private fun RowScope.BackspaceKey(
 
     Box(
         modifier = Modifier
-            .weight(1.45f)
+            .weight(1.5f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .pointerInput(Unit) {
                 coroutineScope {
@@ -1206,10 +1305,10 @@ private fun RowScope.BackspaceKey(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.Backspace,
+            imageVector = Icons.AutoMirrored.Outlined.Backspace,
             contentDescription = "Borrar",
             tint = palette.keyText,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(23.dp),
         )
     }
 }
@@ -1225,7 +1324,8 @@ private fun RowScope.SpecialTextKey(
         modifier = Modifier
             .weight(weight)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(palette.specialKeyBackground)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1233,8 +1333,8 @@ private fun RowScope.SpecialTextKey(
         Text(
             text = label,
             color = palette.keyText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
         )
     }
 }
@@ -1256,7 +1356,8 @@ private fun RowScope.LanguageSwitchKey(
         modifier = Modifier
             .weight(weight)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .pointerInput(Unit) {
                 coroutineScope {
@@ -1291,21 +1392,12 @@ private fun RowScope.LanguageSwitchKey(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
-                imageVector = Icons.Rounded.Language,
-                contentDescription = "Cambiar idioma",
+                imageVector = Icons.Outlined.Language,
+                contentDescription = "Cambiar idioma (${language.shortLabel})",
                 tint = palette.keyText,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                text = language.shortLabel,
-                color = palette.keyText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.size(21.dp),
             )
         }
     }
@@ -1329,78 +1421,99 @@ private fun RowScope.SpacebarKey(
     val currentOnSpace by rememberUpdatedState(onSpace)
     val currentOnSwipeSwitch by rememberUpdatedState(onSwipeSwitch)
 
-    val labelText = when {
-        language == KeyboardLanguage.SPANISH -> if (swipeEnabled) "‹  Español  ›" else "Español"
-        hanziActive -> if (swipeEnabled) "‹  Pinyin · 汉字  ›" else "Pinyin · 汉字"
-        else -> if (swipeEnabled) "‹  Pīnyīn  ›" else "Pīnyīn"
+    val centerLabel = when {
+        language == KeyboardLanguage.SPANISH -> "es"
+        hanziActive -> "py · 汉字"
+        else -> "pīnyīn"
     }
 
     val bgColor = if (isPressed) palette.keyPressed else palette.keyBackground
+    val spaceModifier = Modifier
+        .weight(weight)
+        .fillMaxHeight()
+        .then(
+            if (palette.borderless) {
+                Modifier
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+            } else {
+                Modifier
+                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(7.dp), clip = false)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(bgColor)
+            }
+        )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
-            .fillMaxHeight()
-            .shadow(elevation = 1.dp, shape = RoundedCornerShape(7.dp), clip = false)
-            .clip(RoundedCornerShape(7.dp))
-            .background(bgColor)
-            .pointerInput(Unit) {
-                val swipeThresholdPx = with(density) { 32.dp.toPx() }
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    isPressed = true
-                    val startX = down.position.x
-                    var switched = false
-                    dragPreviewPx = 0f
+        modifier = spaceModifier.pointerInput(Unit) {
+            val swipeThresholdPx = with(density) { 32.dp.toPx() }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                isPressed = true
+                val startX = down.position.x
+                var switched = false
+                dragPreviewPx = 0f
 
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!switched) {
-                                    currentOnSpace()
-                                }
-                                break
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!switched) {
+                                currentOnSpace()
                             }
-                            if (currentSwipeEnabled) {
-                                val dx = change.position.x - startX
-                                dragPreviewPx = dx.coerceIn(-24f, 24f)
-                                if (!switched && abs(dx) >= swipeThresholdPx) {
-                                    switched = true
-                                    change.consume()
-                                    currentOnSwipeSwitch()
-                                }
+                            break
+                        }
+                        if (currentSwipeEnabled) {
+                            val dx = change.position.x - startX
+                            dragPreviewPx = dx.coerceIn(-24f, 24f)
+                            if (!switched && abs(dx) >= swipeThresholdPx) {
+                                switched = true
+                                change.consume()
+                                currentOnSwipeSwitch()
                             }
                         }
-                    } finally {
-                        isPressed = false
-                        dragPreviewPx = 0f
                     }
+                } finally {
+                    isPressed = false
+                    dragPreviewPx = 0f
                 }
-            },
+            }
+        },
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier.offset { IntOffset(dragPreviewPx.roundToInt(), 0) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .offset { IntOffset(dragPreviewPx.roundToInt(), 0) },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = if (swipeEnabled) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
-            if (!swipeEnabled) {
-                Icon(
-                    imageVector = Icons.Rounded.SpaceBar,
-                    contentDescription = "Espacio",
-                    tint = palette.hintText,
-                    modifier = Modifier.size(16.dp),
+            if (swipeEnabled) {
+                Text(
+                    text = "‹",
+                    color = palette.chevronText,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Light,
                 )
             }
             Text(
-                text = labelText,
-                color = palette.hintText,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                text = centerLabel,
+                color = if (palette.borderless) palette.keyText.copy(alpha = 0.88f) else palette.hintText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1,
             )
+            if (swipeEnabled) {
+                Text(
+                    text = "›",
+                    color = palette.chevronText,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Light,
+                )
+            }
         }
     }
 }
@@ -1425,7 +1538,8 @@ private fun RowScope.EnterActionKey(
         modifier = Modifier
             .weight(weight)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(7.dp))
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(palette.actionKeyBackground)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1434,7 +1548,7 @@ private fun RowScope.EnterActionKey(
             imageVector = icon,
             contentDescription = "Intro",
             tint = palette.actionKeyContent,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(23.dp),
         )
     }
 }

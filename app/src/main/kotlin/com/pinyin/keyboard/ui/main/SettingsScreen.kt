@@ -62,6 +62,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.pinyin.keyboard.settings.KeyboardLanguage
 import com.pinyin.keyboard.settings.KeyboardSettings
+import com.pinyin.keyboard.settings.KeyboardThemeMode
 import com.pinyin.keyboard.settings.ToneInputMode
 import com.pinyin.keyboard.ui.theme.TecladoPinyinTheme
 
@@ -82,6 +83,7 @@ fun SettingsScreen(
     onToggleNumberRow: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
     onSelectDefaultLanguage: (KeyboardLanguage) -> Unit,
+    onSelectThemeMode: (KeyboardThemeMode) -> Unit,
 ) {
     var testText by rememberSaveable { mutableStateOf("") }
 
@@ -274,6 +276,33 @@ fun SettingsScreen(
                                     ),
                                 ) {
                                     Text(lang.displayLabel)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Tema del teclado",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            KeyboardThemeMode.entries.forEachIndexed { index, mode ->
+                                SegmentedButton(
+                                    selected = settings.themeMode == mode,
+                                    onClick = { onSelectThemeMode(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = KeyboardThemeMode.entries.size,
+                                    ),
+                                ) {
+                                    Text(mode.displayLabel)
                                 }
                             }
                         }
@@ -598,6 +627,7 @@ private fun SettingsScreenPreview() {
             onToggleNumberRow = {},
             onToggleHaptic = {},
             onSelectDefaultLanguage = {},
+            onSelectThemeMode = {},
         )
     }
 }

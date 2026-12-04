@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
                         onToggleNumberRow = { settingsRepository.setShowNumberRow(it) },
                         onToggleHaptic = { settingsRepository.setHapticFeedback(it) },
                         onSelectDefaultLanguage = { settingsRepository.setDefaultLanguage(it) },
+                        onSelectThemeMode = { settingsRepository.setThemeMode(it) },
                     )
                 }
             }

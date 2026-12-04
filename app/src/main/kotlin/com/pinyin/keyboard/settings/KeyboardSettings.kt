@@ -39,15 +39,27 @@ enum class KeyboardLanguage(val prefValue: String, val shortLabel: String, val d
     }
 }
 
+enum class KeyboardThemeMode(val prefValue: String, val displayLabel: String) {
+    OLED_BLACK("oled_black", "Negro puro"),
+    DARK("dark", "Oscuro"),
+    LIGHT("light", "Claro");
+
+    companion object {
+        fun fromPref(value: String?): KeyboardThemeMode =
+            entries.firstOrNull { it.prefValue == value } ?: OLED_BLACK
+    }
+}
+
 data class KeyboardSettings(
     val toneInputMode: ToneInputMode = ToneInputMode.LONG_PRESS,
     val hanziConversionEnabled: Boolean = false,
     val spanishAutocorrectEnabled: Boolean = true,
     val nextWordPredictionsEnabled: Boolean = true,
     val spacebarSwipeToSwitch: Boolean = true,
-    val showNumberRow: Boolean = false,
+    val showNumberRow: Boolean = true,
     val hapticFeedback: Boolean = true,
     val defaultLanguage: KeyboardLanguage = KeyboardLanguage.PINYIN,
+    val themeMode: KeyboardThemeMode = KeyboardThemeMode.OLED_BLACK,
 )
 
 class KeyboardSettingsRepository(context: Context) {
@@ -107,16 +119,23 @@ class KeyboardSettingsRepository(context: Context) {
         prefs.edit().putString(KEY_DEFAULT_LANGUAGE, language.prefValue).apply()
     }
 
+    fun setThemeMode(mode: KeyboardThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.prefValue).apply()
+    }
+
     private fun readSettings(): KeyboardSettings = KeyboardSettings(
         toneInputMode = ToneInputMode.fromPref(prefs.getString(KEY_TONE_MODE, ToneInputMode.LONG_PRESS.prefValue)),
         hanziConversionEnabled = prefs.getBoolean(KEY_HANZI_ENABLED, false),
         spanishAutocorrectEnabled = prefs.getBoolean(KEY_SPANISH_AUTOCORRECT, true),
         nextWordPredictionsEnabled = prefs.getBoolean(KEY_NEXT_WORD_PREDICTIONS, true),
         spacebarSwipeToSwitch = prefs.getBoolean(KEY_SPACEBAR_SWIPE, true),
-        showNumberRow = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, false),
+        showNumberRow = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, true),
         hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
         defaultLanguage = KeyboardLanguage.fromPref(
             prefs.getString(KEY_DEFAULT_LANGUAGE, KeyboardLanguage.PINYIN.prefValue)
+        ),
+        themeMode = KeyboardThemeMode.fromPref(
+            prefs.getString(KEY_THEME_MODE, KeyboardThemeMode.OLED_BLACK.prefValue)
         ),
     )
 
@@ -130,5 +149,6 @@ class KeyboardSettingsRepository(context: Context) {
         private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
         private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
         private const val KEY_DEFAULT_LANGUAGE = "default_language"
+        private const val KEY_THEME_MODE = "theme_mode"
     }
 }
