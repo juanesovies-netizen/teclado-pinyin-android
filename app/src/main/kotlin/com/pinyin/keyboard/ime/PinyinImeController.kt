@@ -3,6 +3,7 @@ package com.pinyin.keyboard.ime
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import com.pinyin.keyboard.engine.EnglishAutocorrectEngine
 import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.HanziDictionary
 import com.pinyin.keyboard.engine.NextWordPredictor
@@ -26,6 +27,7 @@ data class WordSuggestionChip(
     val text: String,
     val isAutocorrect: Boolean = false,
     val isNextWord: Boolean = false,
+    val isVerbatim: Boolean = false,
 )
 
 private data class AutocorrectUndoState(
@@ -44,9 +46,9 @@ data class KeyboardUiState(
     val trailingSyllable: String = "",
     val toneVariants: List<String> = emptyList(),
     val chineseNextSuggestions: List<String> = emptyList(),
-    val spanishCurrentWord: String = "",
-    val spanishSuggestions: List<WordSuggestionChip> = emptyList(),
-    val spanishAutoCorrection: String? = null,
+    val latinCurrentWord: String = "",
+    val latinSuggestions: List<WordSuggestionChip> = emptyList(),
+    val latinAutoCorrection: String? = null,
     val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
 ) {
     val isUppercase: Boolean
@@ -57,6 +59,7 @@ class PinyinImeController(
     private val settingsRepository: KeyboardSettingsRepository,
     private val dictionary: HanziDictionary,
     private val spanishAutocorrect: SpanishAutocorrectEngine,
+    private val englishAutocorrect: EnglishAutocorrectEngine,
     private val nextWordPredictor: NextWordPredictor,
 ) {
     val settings: StateFlow<KeyboardSettings> = settingsRepository.settings
@@ -104,12 +107,12 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun switchLanguage(ic: InputConnection?) {
+    fun switchLanguage(ic: InputConnection?, forward: Boolean = true) {
         pendingAutocorrectUndo = null
         commitComposingRaw(ic)
         _uiState.update { current ->
             current.copy(
-                language = current.language.toggled(),
+                language = if (forward) current.language.next() else current.language.previous(),
                 isSymbolMode = false,
                 symbolPage = 0,
                 shiftState = ShiftState.OFF,
@@ -203,27 +206,54 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onSpanishSuggestionSelected(chip: WordSuggestionChip, ic: InputConnection?) {
+    fun onLatinSuggestionSelected(chip: WordSuggestionChip, ic: InputConnection?) {
         if (ic == null || chip.text.isEmpty()) return
         pendingAutocorrectUndo = null
+        val lang = _uiState.value.language
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
 
         ic.beginBatchEdit()
-        if (chip.isNextWord) {
+        if (chip.isVerbatim) {
+            // User explicitly chose to keep their exact word without autocorrect!
+            val currentWord = _uiState.value.latinCurrentWord
+            val beforeCurrent = if (currentWord.isNotEmpty() && before.length >= currentWord.length) {
+                before.dropLast(currentWord.length)
+            } else {
+                before
+            }
+            val prevWord = extractLastLatinWordBefore(beforeCurrent, lang)
+            if (lang == KeyboardLanguage.SPANISH) {
+                spanishAutocorrect.learnWord(chip.text)
+                if (prevWord.isNotEmpty()) nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+            } else if (lang == KeyboardLanguage.ENGLISH) {
+                englishAutocorrect.learnWord(chip.text)
+                if (prevWord.isNotEmpty()) nextWordPredictor.learnEnglishPair(prevWord, chip.text)
+            }
+            // Keep the word as already typed and simply add a trailing space
+            ic.commitText(" ", 1)
+        } else if (chip.isNextWord) {
             val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace()
-            val prevWord = extractLastWordBefore(before)
+            val prevWord = extractLastLatinWordBefore(before, lang)
             if (prevWord.isNotEmpty()) {
-                nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+                if (lang == KeyboardLanguage.SPANISH) {
+                    nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+                } else if (lang == KeyboardLanguage.ENGLISH) {
+                    nextWordPredictor.learnEnglishPair(prevWord, chip.text)
+                }
             }
             val toInsert = if (needsLeadingSpace) " ${chip.text} " else "${chip.text} "
             ic.commitText(toInsert, 1)
         } else {
-            val currentWord = _uiState.value.spanishCurrentWord
+            val currentWord = _uiState.value.latinCurrentWord
             if (currentWord.isNotEmpty()) {
                 val beforeCurrent = before.dropLast(currentWord.length)
-                val prevWord = extractLastWordBefore(beforeCurrent)
+                val prevWord = extractLastLatinWordBefore(beforeCurrent, lang)
                 if (prevWord.isNotEmpty()) {
-                    nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+                    if (lang == KeyboardLanguage.SPANISH) {
+                        nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+                    } else if (lang == KeyboardLanguage.ENGLISH) {
+                        nextWordPredictor.learnEnglishPair(prevWord, chip.text)
+                    }
                 }
                 ic.deleteSurroundingText(currentWord.length, 0)
             }
@@ -379,14 +409,20 @@ class PinyinImeController(
 
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
 
-        // 2. Spanish Autocorrect on Space + bigram learning
-        if (current.language == KeyboardLanguage.SPANISH && !current.isSymbolMode) {
-            val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
+        // 2. Spanish & English Autocorrect on Space + bigram learning
+        if ((current.language == KeyboardLanguage.SPANISH || current.language == KeyboardLanguage.ENGLISH) &&
+            !current.isSymbolMode
+        ) {
+            val word = extractTrailingLatinWord(before, current.language)
             if (word.isNotEmpty()) {
-                val prevWord = extractLastWordBefore(before.dropLast(word.length))
+                val prevWord = extractLastLatinWordBefore(before.dropLast(word.length), current.language)
                 if (currentSettings.spanishAutocorrectEnabled) {
-                    val correction = current.spanishAutoCorrection?.takeIf { word == current.spanishCurrentWord }
-                        ?: spanishAutocorrect.suggest(word).autoCorrection
+                    val correction = current.latinAutoCorrection?.takeIf { word == current.latinCurrentWord }
+                        ?: if (current.language == KeyboardLanguage.SPANISH) {
+                            spanishAutocorrect.suggest(word).autoCorrection
+                        } else {
+                            englishAutocorrect.suggest(word).autoCorrection
+                        }
                     if (correction != null && correction != word) {
                         val correctedWithSpace = "$correction "
                         ic.beginBatchEdit()
@@ -394,7 +430,11 @@ class PinyinImeController(
                         ic.commitText(correctedWithSpace, 1)
                         ic.endBatchEdit()
                         if (prevWord.isNotEmpty()) {
-                            nextWordPredictor.learnSpanishPair(prevWord, correction)
+                            if (current.language == KeyboardLanguage.SPANISH) {
+                                nextWordPredictor.learnSpanishPair(prevWord, correction)
+                            } else {
+                                nextWordPredictor.learnEnglishPair(prevWord, correction)
+                            }
                         }
                         pendingAutocorrectUndo = AutocorrectUndoState(
                             originalWord = word,
@@ -405,11 +445,14 @@ class PinyinImeController(
                     }
                 }
                 if (prevWord.isNotEmpty()) {
-                    nextWordPredictor.learnSpanishPair(prevWord, word)
+                    if (current.language == KeyboardLanguage.SPANISH) {
+                        nextWordPredictor.learnSpanishPair(prevWord, word)
+                    } else {
+                        nextWordPredictor.learnEnglishPair(prevWord, word)
+                    }
                 }
             }
         } else if (current.language == KeyboardLanguage.PINYIN && !currentSettings.hanziConversionEnabled) {
-            // Learn Pinyin word pairs on Space
             val currentToken = extractLastPinyinToken(before)
             if (currentToken.isNotEmpty()) {
                 val prevToken = extractLastPinyinToken(before.dropLast(currentToken.length))
@@ -575,52 +618,98 @@ class PinyinImeController(
         val lang = _uiState.value.language
         val currentSettings = settings.value
 
-        if (lang == KeyboardLanguage.SPANISH) {
-            val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
-            val chips = ArrayList<WordSuggestionChip>(6)
+        if (lang == KeyboardLanguage.SPANISH || lang == KeyboardLanguage.ENGLISH) {
+            val isSpanish = lang == KeyboardLanguage.SPANISH
+            val word = extractTrailingLatinWord(before, lang)
+            val chips = ArrayList<WordSuggestionChip>(7)
             var autoCorrection: String? = null
 
             if (word.isEmpty()) {
-                // Cursor is after space / punctuation / start -> pure next-word predictions!
                 if (currentSettings.nextWordPredictionsEnabled) {
-                    nextWordPredictor.predictSpanishNext(before, maxResults = 6).forEach { next ->
+                    val preds = if (isSpanish) {
+                        nextWordPredictor.predictSpanishNext(before, maxResults = 6)
+                    } else {
+                        nextWordPredictor.predictEnglishNext(before, maxResults = 6)
+                    }
+                    preds.forEach { next ->
                         chips.add(WordSuggestionChip(text = next, isAutocorrect = false, isNextWord = true))
                     }
                 }
             } else {
-                val acResult = if (currentSettings.spanishAutocorrectEnabled) {
-                    spanishAutocorrect.suggest(word, maxSuggestions = 5)
+                val suggestionsList: List<String>
+                val isValid: Boolean
+                if (isSpanish) {
+                    isValid = spanishAutocorrect.isValidWord(word)
+                    val res = if (currentSettings.spanishAutocorrectEnabled) {
+                        spanishAutocorrect.suggest(word, maxSuggestions = 5)
+                    } else {
+                        com.pinyin.keyboard.engine.SpanishSuggestionResult(emptyList(), null)
+                    }
+                    autoCorrection = res.autoCorrection
+                    suggestionsList = res.suggestions
                 } else {
-                    com.pinyin.keyboard.engine.SpanishSuggestionResult(emptyList(), null)
+                    isValid = englishAutocorrect.isValidWord(word)
+                    val res = if (currentSettings.spanishAutocorrectEnabled) {
+                        englishAutocorrect.suggest(word, maxSuggestions = 5)
+                    } else {
+                        com.pinyin.keyboard.engine.EnglishSuggestionResult(emptyList(), null)
+                    }
+                    autoCorrection = res.autoCorrection
+                    suggestionsList = res.suggestions
                 }
-                autoCorrection = acResult.autoCorrection
-                val isValid = spanishAutocorrect.isValidWord(word)
 
                 if (!isValid || autoCorrection != null) {
-                    // Misspelled word: prioritize spelling autocorrections
-                    acResult.suggestions.forEachIndexed { idx, s ->
-                        chips.add(
-                            WordSuggestionChip(
-                                text = s,
-                                isAutocorrect = idx == 0 && s == autoCorrection,
-                                isNextWord = false,
-                            )
+                    // Always include the exact verbatim word as typed (even if not in dictionary!)
+                    // so the user can tap it to keep it without autocorrection and learn it.
+                    chips.add(
+                        WordSuggestionChip(
+                            text = word,
+                            isAutocorrect = false,
+                            isNextWord = false,
+                            isVerbatim = true,
                         )
+                    )
+                    suggestionsList.forEachIndexed { idx, s ->
+                        if (s != word) {
+                            chips.add(
+                                WordSuggestionChip(
+                                    text = s,
+                                    isAutocorrect = idx == 0 && s == autoCorrection,
+                                    isNextWord = false,
+                                    isVerbatim = false,
+                                )
+                            )
+                        }
                     }
                 } else {
-                    // Valid complete word (e.g. "como", "hola", "buenos"):
-                    // 1) Include exact accent/ñ sibling first if one exists (e.g. "cómo" for "como")
-                    val foldedWord = SpanishAutocorrectEngine.foldSpanish(word)
-                    acResult.suggestions
-                        .filter { SpanishAutocorrectEngine.foldSpanish(it) == foldedWord }
+                    // Valid complete word:
+                    // 1) Exact accent/contraction sibling if any (e.g. "cómo" for "como")
+                    val foldedWord = if (isSpanish) {
+                        SpanishAutocorrectEngine.foldSpanish(word)
+                    } else {
+                        EnglishAutocorrectEngine.foldEnglish(word)
+                    }
+                    suggestionsList
+                        .filter { cand ->
+                            val cf = if (isSpanish) {
+                                SpanishAutocorrectEngine.foldSpanish(cand)
+                            } else {
+                                EnglishAutocorrectEngine.foldEnglish(cand)
+                            }
+                            cf == foldedWord && cand != word
+                        }
                         .take(1)
                         .forEach { sibling ->
                             chips.add(WordSuggestionChip(text = sibling, isAutocorrect = false, isNextWord = false))
                         }
 
-                    // 2) Show next-word predictions right away (e.g. "estás", "te", "va", "siempre" after "como"!)
+                    // 2) Next-word predictions right away (e.g. "como" -> "estás", "how" -> "are")
                     if (currentSettings.nextWordPredictionsEnabled) {
-                        val nextWords = nextWordPredictor.predictSpanishNext("$word ", maxResults = 5)
+                        val nextWords = if (isSpanish) {
+                            nextWordPredictor.predictSpanishNext("$word ", maxResults = 5)
+                        } else {
+                            nextWordPredictor.predictEnglishNext("$word ", maxResults = 5)
+                        }
                         for (nw in nextWords) {
                             if (chips.size >= 5) break
                             if (chips.none { it.text.equals(nw, ignoreCase = true) }) {
@@ -629,8 +718,8 @@ class PinyinImeController(
                         }
                     }
 
-                    // 3) Fill remaining slots with prefix completions
-                    for (s in acResult.suggestions) {
+                    // 3) Remaining prefix completions
+                    for (s in suggestionsList) {
                         if (chips.size >= 6) break
                         if (chips.none { it.text.equals(s, ignoreCase = true) }) {
                             chips.add(WordSuggestionChip(text = s, isAutocorrect = false, isNextWord = false))
@@ -644,9 +733,9 @@ class PinyinImeController(
                     trailingSyllable = "",
                     toneVariants = emptyList(),
                     chineseNextSuggestions = emptyList(),
-                    spanishCurrentWord = word,
-                    spanishSuggestions = chips,
-                    spanishAutoCorrection = autoCorrection,
+                    latinCurrentWord = word,
+                    latinSuggestions = chips,
+                    latinAutoCorrection = autoCorrection,
                 )
             }
         } else {
@@ -679,18 +768,25 @@ class PinyinImeController(
                     trailingSyllable = syllable,
                     toneVariants = variants,
                     chineseNextSuggestions = chineseNext,
-                    spanishCurrentWord = "",
-                    spanishSuggestions = emptyList(),
-                    spanishAutoCorrection = null,
+                    latinCurrentWord = "",
+                    latinSuggestions = emptyList(),
+                    latinAutoCorrection = null,
                 )
             }
         }
     }
 
-    private fun extractLastWordBefore(text: String): String {
+    private fun extractTrailingLatinWord(text: String, lang: KeyboardLanguage): String =
+        if (lang == KeyboardLanguage.ENGLISH) {
+            EnglishAutocorrectEngine.extractTrailingEnglishWord(text)
+        } else {
+            SpanishAutocorrectEngine.extractTrailingSpanishWord(text)
+        }
+
+    private fun extractLastLatinWordBefore(text: String, lang: KeyboardLanguage): String {
         val trimmed = text.trimEnd()
         if (trimmed.isEmpty()) return ""
-        return SpanishAutocorrectEngine.extractTrailingSpanishWord(trimmed)
+        return extractTrailingLatinWord(trimmed, lang)
     }
 
     private fun extractLastPinyinToken(text: String): String {

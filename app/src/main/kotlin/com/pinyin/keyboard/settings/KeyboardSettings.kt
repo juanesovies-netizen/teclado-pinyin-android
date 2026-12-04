@@ -29,9 +29,22 @@ enum class ToneInputMode(val prefValue: String) {
 
 enum class KeyboardLanguage(val prefValue: String, val shortLabel: String, val displayLabel: String) {
     SPANISH("es", "ES", "Español"),
+    ENGLISH("en", "EN", "Inglés"),
     PINYIN("zh_pinyin", "PY", "Pinyin");
 
-    fun toggled(): KeyboardLanguage = if (this == SPANISH) PINYIN else SPANISH
+    fun next(): KeyboardLanguage = when (this) {
+        PINYIN -> SPANISH
+        SPANISH -> ENGLISH
+        ENGLISH -> PINYIN
+    }
+
+    fun previous(): KeyboardLanguage = when (this) {
+        PINYIN -> ENGLISH
+        ENGLISH -> SPANISH
+        SPANISH -> PINYIN
+    }
+
+    fun toggled(): KeyboardLanguage = next()
 
     companion object {
         fun fromPref(value: String?): KeyboardLanguage =

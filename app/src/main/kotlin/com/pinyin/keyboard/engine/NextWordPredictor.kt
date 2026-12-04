@@ -18,11 +18,13 @@ import java.util.zip.GZIPInputStream
 class NextWordPredictor {
 
     private val spanishMap = HashMap<String, String>(512)
+    private val englishMap = HashMap<String, String>(512)
     private val pinyinMap = HashMap<String, String>(1024)
     private val hanziMap = HashMap<String, String>(26_000, 0.85f)
 
     // Lightweight learned user bigrams (most recently used first)
     private val learnedSpanish = HashMap<String, ArrayDeque<String>>()
+    private val learnedEnglish = HashMap<String, ArrayDeque<String>>()
     private val learnedPinyin = HashMap<String, ArrayDeque<String>>()
     private val learnedHanzi = HashMap<String, ArrayDeque<String>>()
 
@@ -31,6 +33,7 @@ class NextWordPredictor {
         private set
 
     val spanishTriggerCount: Int get() = spanishMap.size
+    val englishTriggerCount: Int get() = englishMap.size
     val pinyinTriggerCount: Int get() = pinyinMap.size
     val hanziTriggerCount: Int get() = hanziMap.size
 
@@ -50,6 +53,7 @@ class NextWordPredictor {
 
     fun loadFromReader(reader: BufferedReader) {
         val localEs = HashMap<String, String>(512)
+        val localEn = HashMap<String, String>(512)
         val localPy = HashMap<String, String>(1024)
         val localZh = HashMap<String, String>(26_000, 0.85f)
 
@@ -67,6 +71,7 @@ class NextWordPredictor {
 
             when (lang) {
                 "ES" -> localEs[trigger] = packed
+                "EN" -> localEn[trigger] = packed
                 "PY" -> localPy[trigger] = packed
                 "ZH" -> localZh[trigger] = packed
             }
@@ -75,6 +80,8 @@ class NextWordPredictor {
         synchronized(this) {
             spanishMap.clear()
             spanishMap.putAll(localEs)
+            englishMap.clear()
+            englishMap.putAll(localEn)
             pinyinMap.clear()
             pinyinMap.putAll(localPy)
             hanziMap.clear()
@@ -195,6 +202,63 @@ class NextWordPredictor {
         return results.toList()
     }
 
+    /**
+     * Predicts the next English word given the text before the cursor.
+     */
+    fun predictEnglishNext(textBeforeCursor: String, maxResults: Int = 6): List<String> {
+        if (!isLoaded) return emptyList()
+        val trimmed = textBeforeCursor.trimEnd()
+        if (trimmed.isEmpty()) {
+            return ENGLISH_STARTERS.take(maxResults)
+        }
+
+        val lastChar = trimmed.last()
+        if (lastChar in ".!?\n") {
+            return ENGLISH_STARTERS.take(maxResults)
+        }
+
+        val prevWord = EnglishAutocorrectEngine.extractTrailingEnglishWord(trimmed)
+        if (prevWord.isEmpty()) return emptyList()
+
+        val key = prevWord.lowercase()
+        val results = LinkedHashSet<String>(maxResults * 2)
+
+        synchronized(learnedEnglish) {
+            learnedEnglish[key]?.forEach { w ->
+                if (results.size < maxResults) results.add(formatEnglishPrediction(w))
+            }
+        }
+        englishMap[key]?.let { packed ->
+            val rawSet = LinkedHashSet<String>(maxResults * 2)
+            addPacked(packed, rawSet, maxResults)
+            rawSet.forEach { w ->
+                if (results.size < maxResults) results.add(formatEnglishPrediction(w))
+            }
+        }
+        if (results.isEmpty()) {
+            ENGLISH_FALLBACKS.forEach { w ->
+                if (results.size < maxResults) results.add(w)
+            }
+        }
+        return results.toList()
+    }
+
+    fun learnEnglishPair(prevWord: String, nextWord: String) {
+        val k = prevWord.trim().lowercase()
+        val v = nextWord.trim()
+        if (k.isEmpty() || v.isEmpty() || k == v.lowercase()) return
+        recordLearned(learnedEnglish, k, v)
+    }
+
+    private fun formatEnglishPrediction(word: String): String = when (word) {
+        "i" -> "I"
+        "i'm" -> "I'm"
+        "i've" -> "I've"
+        "i'll" -> "I'll"
+        "i'd" -> "I'd"
+        else -> word
+    }
+
     fun learnSpanishPair(prevWord: String, nextWord: String) {
         val k = SpanishAutocorrectEngine.foldSpanish(prevWord.trim())
         val v = nextWord.trim()
@@ -271,6 +335,8 @@ class NextWordPredictor {
     companion object {
         private val SPANISH_STARTERS = listOf("Hola", "Buenos", "Gracias", "Cómo", "Qué", "Por")
         private val SPANISH_FALLBACKS = listOf("y", "de", "en", "con", "para", "que")
+        private val ENGLISH_STARTERS = listOf("Hi", "Hello", "Thanks", "How", "What", "I")
+        private val ENGLISH_FALLBACKS = listOf("and", "the", "to", "in", "of", "for")
         private val PINYIN_STARTERS = listOf("nǐ", "wǒ", "xièxie", "zǎoshang", "qǐngwèn", "hǎo")
 
         fun isCjkChar(ch: Char): Boolean =

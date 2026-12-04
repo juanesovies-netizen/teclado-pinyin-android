@@ -22,6 +22,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.pinyin.keyboard.MainActivity
+import com.pinyin.keyboard.engine.EnglishAutocorrectEngine
 import com.pinyin.keyboard.engine.HanziDictionary
 import com.pinyin.keyboard.engine.NextWordPredictor
 import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
@@ -55,6 +56,7 @@ class PinyinInputMethodService :
     private lateinit var settingsRepository: KeyboardSettingsRepository
     private val dictionary = HanziDictionary()
     private val spanishAutocorrect = SpanishAutocorrectEngine()
+    private val englishAutocorrect = EnglishAutocorrectEngine()
     private val nextWordPredictor = NextWordPredictor()
     private lateinit var controller: PinyinImeController
 
@@ -68,12 +70,20 @@ class PinyinInputMethodService :
             settingsRepository = settingsRepository,
             dictionary = dictionary,
             spanishAutocorrect = spanishAutocorrect,
+            englishAutocorrect = englishAutocorrect,
             nextWordPredictor = nextWordPredictor,
         )
 
         serviceScope.launch(Dispatchers.IO) {
             runCatching { nextWordPredictor.loadFromAssets(applicationContext) }
                 .onFailure { Log.e("PinyinIME", "Failed to load next-word predictions", it) }
+            withContext(Dispatchers.Main.immediate) {
+                controller.onDictionariesLoaded(currentInputConnection)
+            }
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { englishAutocorrect.loadFromAssets(applicationContext) }
+                .onFailure { Log.e("PinyinIME", "Failed to load English dictionary", it) }
             withContext(Dispatchers.Main.immediate) {
                 controller.onDictionariesLoaded(currentInputConnection)
             }
@@ -121,15 +131,15 @@ class PinyinInputMethodService :
                         onShiftTap = { controller.onShiftTap() },
                         onToggleSymbols = { controller.toggleSymbolMode() },
                         onToggleSymbolPage = { controller.toggleSymbolPage() },
-                        onSwitchLanguage = { controller.switchLanguage(currentInputConnection) },
+                        onSwitchLanguage = { forward -> controller.switchLanguage(currentInputConnection, forward) },
                         onShowSystemImePicker = { showSystemImePicker() },
                         onToggleHanzi = { controller.toggleHanziConversion(currentInputConnection) },
                         onToneMarkTap = { controller.onToneMarkTap(it, currentInputConnection) },
                         onToneVariantSelected = { controller.onToneVariantSelected(it, currentInputConnection) },
                         onUmlautTap = { controller.onUmlautConvertTap(currentInputConnection) },
                         onHanziSelected = { controller.onHanziCandidateSelected(it, currentInputConnection) },
-                        onSpanishSuggestionSelected = {
-                            controller.onSpanishSuggestionSelected(it, currentInputConnection)
+                        onLatinSuggestionSelected = {
+                            controller.onLatinSuggestionSelected(it, currentInputConnection)
                         },
                         onChineseNextWordSelected = {
                             controller.onChineseNextWordSelected(it, currentInputConnection)

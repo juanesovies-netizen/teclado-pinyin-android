@@ -98,7 +98,7 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Español ⇄ Pīnyīn · 汉字",
+                            text = "Español · English · Pīnyīn · 汉字",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -140,7 +140,7 @@ fun SettingsScreen(
                 onValueChange = { testText = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Zona de prueba") },
-                placeholder = { Text("Escribe aquí: nǐ hǎo, ni3 hao3, 你好, España...") },
+                placeholder = { Text("Escribe aquí: como estás, how are you, nǐ hǎo, 你好...") },
                 minLines = 2,
                 maxLines = 4,
                 trailingIcon = {
@@ -211,22 +211,22 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
-                        title = "Autocorrector en Español (al pulsar espacio)",
-                        subtitle = "Corrige automáticamente tildes, ñ y errores de escritura al pulsar la barra espaciadora. Borrar justo después deshace la corrección.",
+                        title = "Autocorrector (Español e Inglés)",
+                        subtitle = "Corrige automáticamente ortografía, tildes, ñ y contracciones al pulsar espacio. Toca la palabra entre comillas en la barra para escribirla sin corrección.",
                         checked = settings.spanishAutocorrectEnabled,
                         onCheckedChange = onToggleSpanishAutocorrect,
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
-                        title = "Sugerencias de siguiente palabra (ES / 中文)",
-                        subtitle = "Predice la siguiente palabra en la barra superior tanto en Español (ej.: como → estás) como en Chino Pinyin y 汉字 (ej.: 你 → 好 → 吗).",
+                        title = "Sugerencias de siguiente palabra (ES / EN / 中文)",
+                        subtitle = "Predice la siguiente palabra en la barra superior en Español (como → estás), Inglés (how → are) y Chino Pinyin / 汉字 (你 → 好 → 吗).",
                         checked = settings.nextWordPredictionsEnabled,
                         onCheckedChange = onToggleNextWordPredictions,
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
                         title = "Deslizar barra espaciadora para cambiar idioma",
-                        subtitle = "Desliza a la izquierda o derecha en el espacio para alternar entre Español (QWERTY) y Pinyin.",
+                        subtitle = "Desliza a la izquierda o derecha en el espacio para alternar entre Español, Inglés y Pinyin.",
                         checked = settings.spacebarSwipeToSwitch,
                         onCheckedChange = onToggleSpacebarSwipe,
                     )

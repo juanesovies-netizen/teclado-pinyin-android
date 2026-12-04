@@ -205,14 +205,14 @@ fun PinyinKeyboardScreen(
     onShiftTap: () -> Unit,
     onToggleSymbols: () -> Unit,
     onToggleSymbolPage: () -> Unit,
-    onSwitchLanguage: () -> Unit,
+    onSwitchLanguage: (Boolean) -> Unit,
     onShowSystemImePicker: () -> Unit,
     onToggleHanzi: () -> Unit,
     onToneMarkTap: (Int) -> Unit,
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
     onHanziSelected: (HanziCandidate) -> Unit,
-    onSpanishSuggestionSelected: (WordSuggestionChip) -> Unit,
+    onLatinSuggestionSelected: (WordSuggestionChip) -> Unit,
     onChineseNextWordSelected: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -313,9 +313,9 @@ fun PinyinKeyboardScreen(
                     performKeyHaptic()
                     onHanziSelected(it)
                 },
-                onSpanishSuggestionSelected = {
+                onLatinSuggestionSelected = {
                     performKeyHaptic()
-                    onSpanishSuggestionSelected(it)
+                    onLatinSuggestionSelected(it)
                 },
                 onChineseNextWordSelected = {
                     performKeyHaptic()
@@ -453,9 +453,9 @@ fun PinyinKeyboardScreen(
                     performKeyHaptic()
                     onToggleSymbols()
                 },
-                onSwitchLanguage = {
+                onSwitchLanguage = { forward ->
                     performKeyHaptic(isLongPress = true)
-                    onSwitchLanguage()
+                    onSwitchLanguage(forward)
                 },
                 onShowSystemImePicker = {
                     performKeyHaptic(isLongPress = true)
@@ -498,7 +498,7 @@ private fun KeyboardToolbar(
     settings: KeyboardSettings,
     palette: KeyboardPalette,
     onHanziSelected: (HanziCandidate) -> Unit,
-    onSpanishSuggestionSelected: (WordSuggestionChip) -> Unit,
+    onLatinSuggestionSelected: (WordSuggestionChip) -> Unit,
     onChineseNextWordSelected: (String) -> Unit,
     onToneMarkTap: (Int) -> Unit,
     onToneVariantSelected: (String) -> Unit,
@@ -633,10 +633,10 @@ private fun KeyboardToolbar(
                     )
                 }
 
-                // 6. Spanish autocorrect & next-word suggestion chips (SwiftKey-style clean text bar)
-                uiState.language == KeyboardLanguage.SPANISH &&
-                    uiState.spanishSuggestions.isNotEmpty() -> {
-                    uiState.spanishSuggestions.forEachIndexed { idx, chip ->
+                // 6. Spanish & English autocorrect, verbatim, and next-word suggestion chips
+                (uiState.language == KeyboardLanguage.SPANISH || uiState.language == KeyboardLanguage.ENGLISH) &&
+                    uiState.latinSuggestions.isNotEmpty() -> {
+                    uiState.latinSuggestions.forEachIndexed { idx, chip ->
                         if (palette.borderless && idx > 0) {
                             Box(
                                 modifier = Modifier
@@ -645,19 +645,21 @@ private fun KeyboardToolbar(
                                     .background(palette.divider),
                             )
                         }
+                        val displayText = if (chip.isVerbatim) "\"${chip.text}\"" else chip.text
                         ToolbarChip(
-                            text = chip.text,
+                            text = displayText,
                             highlighted = chip.isAutocorrect,
+                            muted = chip.isVerbatim,
                             palette = palette,
                             fontSizeSp = 16,
-                            onClick = { onSpanishSuggestionSelected(chip) },
+                            onClick = { onLatinSuggestionSelected(chip) },
                         )
                     }
                 }
 
                 else -> {
                     Text(
-                        text = "Español",
+                        text = if (uiState.language == KeyboardLanguage.ENGLISH) "English" else "Español",
                         color = palette.hintText,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -705,6 +707,7 @@ private fun ToolbarChip(
     highlighted: Boolean,
     palette: KeyboardPalette,
     fontSizeSp: Int,
+    muted: Boolean = false,
     onClick: () -> Unit,
 ) {
     val bg = when {
@@ -712,7 +715,11 @@ private fun ToolbarChip(
         palette.borderless -> Color.Transparent
         else -> palette.chipBackground
     }
-    val fg = if (highlighted) palette.chipActiveText else palette.keyText
+    val fg = when {
+        highlighted -> palette.chipActiveText
+        muted -> palette.keyText.copy(alpha = 0.78f)
+        else -> palette.keyText
+    }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
@@ -800,13 +807,14 @@ private fun AlphaKeyboardBody(
 
     Spacer(modifier = Modifier.height(rowGap))
 
-    // Row 2: a s d f g h j k l [ñ]
-    val row2Keys = if (isPinyin) PINYIN_ROW_2 else SPANISH_ROW_2
+    // Row 2: Spanish has 10 keys (a..ñ), English & Pinyin have 9 keys (a..l) centered with 1/10 width
+    val hasEnyeRow = uiState.language == KeyboardLanguage.SPANISH
+    val row2Keys = if (hasEnyeRow) SPANISH_ROW_2 else PINYIN_ROW_2
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT)
-            .padding(horizontal = if (isPinyin) 18.dp else sidePad),
+            .padding(horizontal = if (hasEnyeRow) sidePad else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(keyGap),
     ) {
         row2Keys.forEach { baseKey ->
@@ -970,7 +978,7 @@ private fun BottomRow(
     sidePad: androidx.compose.ui.unit.Dp,
     keyGap: androidx.compose.ui.unit.Dp,
     onToggleSymbols: () -> Unit,
-    onSwitchLanguage: () -> Unit,
+    onSwitchLanguage: (Boolean) -> Unit,
     onShowSystemImePicker: () -> Unit,
     onSpace: () -> Unit,
     onKeyInput: (String) -> Unit,
@@ -980,13 +988,23 @@ private fun BottomRow(
     onDismissPopup: (Boolean) -> Unit,
 ) {
     val isChinesePunct = uiState.language == KeyboardLanguage.PINYIN && settings.hanziConversionEnabled
+    val isEnglish = uiState.language == KeyboardLanguage.ENGLISH
     val comma = if (isChinesePunct) "，" else ","
+    val commaVariants = when {
+        isChinesePunct -> listOf("，", "、", ",")
+        isEnglish -> listOf("'", ",")
+        else -> emptyList()
+    }
     val period = if (isChinesePunct) "。" else "."
-    val periodHint = if (isChinesePunct) "？" else "¿"
-    val periodVariants = if (isChinesePunct) {
-        listOf("。", "？", "！", "、", "…", ".")
-    } else {
-        listOf("¿", "?", "¡", "!", "…", ".")
+    val periodHint = when {
+        isChinesePunct -> "？"
+        isEnglish -> "?"
+        else -> "¿"
+    }
+    val periodVariants = when {
+        isChinesePunct -> listOf("。", "？", "！", "、", "…", ".")
+        isEnglish -> listOf("?", "!", "'", "\"", "…", ".")
+        else -> listOf("¿", "?", "¡", "!", "…", ".")
     }
 
     Row(
@@ -1004,12 +1022,12 @@ private fun BottomRow(
             onClick = onToggleSymbols,
         )
 
-        // Language switch key (SwiftKey emoji-key position; tap = ES ⇄ Pinyin, long-press = Android IME picker)
+        // Language switch key (tap = cycle language, long-press = Android IME picker)
         LanguageSwitchKey(
             language = uiState.language,
             weight = 0.95f,
             palette = palette,
-            onTap = onSwitchLanguage,
+            onTap = { onSwitchLanguage(true) },
             onLongPress = onShowSystemImePicker,
         )
 
@@ -1017,7 +1035,7 @@ private fun BottomRow(
         CharacterKey(
             label = comma,
             hint = null,
-            variants = if (isChinesePunct) listOf("，", "、", ",") else emptyList(),
+            variants = commaVariants,
             palette = palette,
             rootCoords = rootCoords,
             weight = 0.85f,
@@ -1028,7 +1046,7 @@ private fun BottomRow(
             onDismissPopup = onDismissPopup,
         )
 
-        // Wide SwiftKey-style Spacebar with < label > chevrons and horizontal swipe
+        // Wide SwiftKey-style Spacebar with < label > chevrons and directional 3-way horizontal swipe
         SpacebarKey(
             language = uiState.language,
             hanziActive = uiState.language == KeyboardLanguage.PINYIN && settings.hanziConversionEnabled,
@@ -1411,7 +1429,7 @@ private fun RowScope.SpacebarKey(
     palette: KeyboardPalette,
     weight: Float,
     onSpace: () -> Unit,
-    onSwipeSwitch: () -> Unit,
+    onSwipeSwitch: (Boolean) -> Unit,
 ) {
     var isPressed by remember { mutableStateOf(false) }
     var dragPreviewPx by remember { mutableFloatStateOf(0f) }
@@ -1423,6 +1441,7 @@ private fun RowScope.SpacebarKey(
 
     val centerLabel = when {
         language == KeyboardLanguage.SPANISH -> "es"
+        language == KeyboardLanguage.ENGLISH -> "en"
         hanziActive -> "py · 汉字"
         else -> "pīnyīn"
     }
@@ -1471,7 +1490,7 @@ private fun RowScope.SpacebarKey(
                             if (!switched && abs(dx) >= swipeThresholdPx) {
                                 switched = true
                                 change.consume()
-                                currentOnSwipeSwitch()
+                                currentOnSwipeSwitch(dx > 0f)
                             }
                         }
                     }

@@ -128,6 +128,14 @@ class SpanishAutocorrectEngine {
         return validWords.containsKey(word.lowercase())
     }
 
+    fun learnWord(word: String) {
+        val lower = word.trim().lowercase()
+        if (lower.length < 2) return
+        synchronized(this) {
+            validWords[lower] = maxOf(validWords[lower] ?: 0, 50_000)
+        }
+    }
+
     /**
      * Computes suggestions and the automatic correction (applied on Space) for the word currently being typed.
      */

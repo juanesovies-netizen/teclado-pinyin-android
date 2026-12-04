@@ -27,10 +27,23 @@ class NextWordPredictorTest {
     }
 
     @Test
-    fun datasetHasExtensiveTriggersForBothLanguages() {
+    fun datasetHasExtensiveTriggersForAllLanguages() {
         assertTrue(predictor.spanishTriggerCount >= 200)
+        assertTrue(predictor.englishTriggerCount >= 200)
         assertTrue(predictor.pinyinTriggerCount >= 400)
         assertTrue(predictor.hanziTriggerCount >= 20_000)
+    }
+
+    @Test
+    fun englishNextWordPredictionsMatchNaturalConversation() {
+        assertEquals("are", predictor.predictEnglishNext("how ").first())
+        assertEquals("you", predictor.predictEnglishNext("how are ").first())
+        assertEquals("you", predictor.predictEnglishNext("thank ").first())
+        assertEquals("morning", predictor.predictEnglishNext("good ").first())
+        assertTrue("I" in predictor.predictEnglishNext("and "))
+
+        predictor.learnEnglishPair("customword", "rocks")
+        assertEquals("rocks", predictor.predictEnglishNext("customword ").first())
     }
 
     @Test
