@@ -177,7 +177,8 @@ fun PinyinKeyboardScreen(
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
     onHanziSelected: (HanziCandidate) -> Unit,
-    onSpanishSuggestionSelected: (String) -> Unit,
+    onSpanishSuggestionSelected: (WordSuggestionChip) -> Unit,
+    onChineseNextWordSelected: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val palette = if (isSystemInDarkTheme()) DarkKeyboardPalette else LightKeyboardPalette
@@ -272,6 +273,10 @@ fun PinyinKeyboardScreen(
                 onSpanishSuggestionSelected = {
                     performKeyHaptic()
                     onSpanishSuggestionSelected(it)
+                },
+                onChineseNextWordSelected = {
+                    performKeyHaptic()
+                    onChineseNextWordSelected(it)
                 },
                 onToneMarkTap = {
                     performKeyHaptic()
@@ -441,7 +446,8 @@ private fun KeyboardToolbar(
     settings: KeyboardSettings,
     palette: KeyboardPalette,
     onHanziSelected: (HanziCandidate) -> Unit,
-    onSpanishSuggestionSelected: (String) -> Unit,
+    onSpanishSuggestionSelected: (WordSuggestionChip) -> Unit,
+    onChineseNextWordSelected: (String) -> Unit,
     onToneMarkTap: (Int) -> Unit,
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
@@ -497,39 +503,22 @@ private fun KeyboardToolbar(
                     }
                 }
 
-                // 2. Pinyin Tone Bar mode (or Combined)
-                uiState.language == KeyboardLanguage.PINYIN && settings.toneInputMode.supportsToneBar -> {
-                    if (uiState.toneVariants.isNotEmpty()) {
-                        uiState.toneVariants.forEach { variant ->
-                            ToolbarChip(
-                                text = variant,
-                                highlighted = false,
-                                palette = palette,
-                                fontSizeSp = 16,
-                                onClick = { onToneVariantSelected(variant) },
-                            )
-                        }
-                        if (uiState.trailingSyllable.contains('u', ignoreCase = true) ||
-                            uiState.trailingSyllable.contains('v', ignoreCase = true)
-                        ) {
-                            ToolbarChip(
-                                text = "ü",
-                                highlighted = false,
-                                palette = palette,
-                                fontSizeSp = 15,
-                                onClick = onUmlautTap,
-                            )
-                        }
-                    } else {
-                        listOf("ˉ" to 1, "ˊ" to 2, "ˇ" to 3, "ˋ" to 4).forEach { (mark, tone) ->
-                            ToolbarChip(
-                                text = "$tone $mark",
-                                highlighted = false,
-                                palette = palette,
-                                fontSizeSp = 14,
-                                onClick = { onToneMarkTap(tone) },
-                            )
-                        }
+                // 2. Pinyin Tone Bar mode (when actively typing a syllable in Tone Bar / Combined mode)
+                uiState.language == KeyboardLanguage.PINYIN &&
+                    settings.toneInputMode.supportsToneBar &&
+                    uiState.toneVariants.isNotEmpty() -> {
+                    uiState.toneVariants.forEach { variant ->
+                        ToolbarChip(
+                            text = variant,
+                            highlighted = false,
+                            palette = palette,
+                            fontSizeSp = 16,
+                            onClick = { onToneVariantSelected(variant) },
+                        )
+                    }
+                    if (uiState.trailingSyllable.contains('u', ignoreCase = true) ||
+                        uiState.trailingSyllable.contains('v', ignoreCase = true)
+                    ) {
                         ToolbarChip(
                             text = "ü",
                             highlighted = false,
@@ -540,7 +529,43 @@ private fun KeyboardToolbar(
                     }
                 }
 
-                // 3. Informational status hint in Pinyin or Spanish mode
+                // 3. Chinese next-word suggestions (works in BOTH Hanzi 汉字 and Pinyin with tones!)
+                uiState.language == KeyboardLanguage.PINYIN &&
+                    settings.nextWordPredictionsEnabled &&
+                    uiState.chineseNextSuggestions.isNotEmpty() -> {
+                    val chipFontSize = if (settings.hanziConversionEnabled) 17 else 14
+                    uiState.chineseNextSuggestions.forEach { suggestion ->
+                        ToolbarChip(
+                            text = suggestion,
+                            highlighted = false,
+                            palette = palette,
+                            fontSizeSp = chipFontSize,
+                            onClick = { onChineseNextWordSelected(suggestion) },
+                        )
+                    }
+                }
+
+                // 4. Pinyin Tone Bar idle tone marks when no next-word predictions apply
+                uiState.language == KeyboardLanguage.PINYIN && settings.toneInputMode.supportsToneBar -> {
+                    listOf("ˉ" to 1, "ˊ" to 2, "ˇ" to 3, "ˋ" to 4).forEach { (mark, tone) ->
+                        ToolbarChip(
+                            text = "$tone $mark",
+                            highlighted = false,
+                            palette = palette,
+                            fontSizeSp = 14,
+                            onClick = { onToneMarkTap(tone) },
+                        )
+                    }
+                    ToolbarChip(
+                        text = "ü",
+                        highlighted = false,
+                        palette = palette,
+                        fontSizeSp = 15,
+                        onClick = onUmlautTap,
+                    )
+                }
+
+                // 5. Informational status hint in Pinyin mode
                 uiState.language == KeyboardLanguage.PINYIN -> {
                     val hintText = when {
                         settings.hanziConversionEnabled -> "Escribe Pinyin → 汉字"
@@ -557,18 +582,16 @@ private fun KeyboardToolbar(
                     )
                 }
 
-                // 4. Spanish autocorrect & suggestion chips
+                // 6. Spanish autocorrect & next-word suggestion chips
                 uiState.language == KeyboardLanguage.SPANISH &&
-                    settings.spanishAutocorrectEnabled &&
                     uiState.spanishSuggestions.isNotEmpty() -> {
-                    uiState.spanishSuggestions.forEachIndexed { index, suggestion ->
-                        val isAutoTarget = index == 0 && suggestion == uiState.spanishAutoCorrection
+                    uiState.spanishSuggestions.forEach { chip ->
                         ToolbarChip(
-                            text = suggestion,
-                            highlighted = isAutoTarget,
+                            text = chip.text,
+                            highlighted = chip.isAutocorrect,
                             palette = palette,
                             fontSizeSp = 14,
-                            onClick = { onSpanishSuggestionSelected(suggestion) },
+                            onClick = { onSpanishSuggestionSelected(chip) },
                         )
                     }
                 }

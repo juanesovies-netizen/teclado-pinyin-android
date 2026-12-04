@@ -43,6 +43,7 @@ data class KeyboardSettings(
     val toneInputMode: ToneInputMode = ToneInputMode.LONG_PRESS,
     val hanziConversionEnabled: Boolean = false,
     val spanishAutocorrectEnabled: Boolean = true,
+    val nextWordPredictionsEnabled: Boolean = true,
     val spacebarSwipeToSwitch: Boolean = true,
     val showNumberRow: Boolean = false,
     val hapticFeedback: Boolean = true,
@@ -86,6 +87,10 @@ class KeyboardSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_SPANISH_AUTOCORRECT, enabled).apply()
     }
 
+    fun setNextWordPredictionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NEXT_WORD_PREDICTIONS, enabled).apply()
+    }
+
     fun setSpacebarSwipeToSwitch(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SPACEBAR_SWIPE, enabled).apply()
     }
@@ -106,6 +111,7 @@ class KeyboardSettingsRepository(context: Context) {
         toneInputMode = ToneInputMode.fromPref(prefs.getString(KEY_TONE_MODE, ToneInputMode.LONG_PRESS.prefValue)),
         hanziConversionEnabled = prefs.getBoolean(KEY_HANZI_ENABLED, false),
         spanishAutocorrectEnabled = prefs.getBoolean(KEY_SPANISH_AUTOCORRECT, true),
+        nextWordPredictionsEnabled = prefs.getBoolean(KEY_NEXT_WORD_PREDICTIONS, true),
         spacebarSwipeToSwitch = prefs.getBoolean(KEY_SPACEBAR_SWIPE, true),
         showNumberRow = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, false),
         hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
@@ -119,6 +125,7 @@ class KeyboardSettingsRepository(context: Context) {
         private const val KEY_TONE_MODE = "tone_input_mode"
         private const val KEY_HANZI_ENABLED = "hanzi_conversion_enabled"
         private const val KEY_SPANISH_AUTOCORRECT = "spanish_autocorrect_enabled"
+        private const val KEY_NEXT_WORD_PREDICTIONS = "next_word_predictions_enabled"
         private const val KEY_SPACEBAR_SWIPE = "spacebar_swipe_to_switch"
         private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
         private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"

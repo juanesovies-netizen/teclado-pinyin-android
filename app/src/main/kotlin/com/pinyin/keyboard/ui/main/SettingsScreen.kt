@@ -77,6 +77,7 @@ fun SettingsScreen(
     onSelectToneMode: (ToneInputMode) -> Unit,
     onToggleHanzi: (Boolean) -> Unit,
     onToggleSpanishAutocorrect: (Boolean) -> Unit,
+    onToggleNextWordPredictions: (Boolean) -> Unit,
     onToggleSpacebarSwipe: (Boolean) -> Unit,
     onToggleNumberRow: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
@@ -212,6 +213,13 @@ fun SettingsScreen(
                         subtitle = "Corrige automáticamente tildes, ñ y errores de escritura al pulsar la barra espaciadora. Borrar justo después deshace la corrección.",
                         checked = settings.spanishAutocorrectEnabled,
                         onCheckedChange = onToggleSpanishAutocorrect,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingSwitchRow(
+                        title = "Sugerencias de siguiente palabra (ES / 中文)",
+                        subtitle = "Predice la siguiente palabra en la barra superior tanto en Español (ej.: como → estás) como en Chino Pinyin y 汉字 (ej.: 你 → 好 → 吗).",
+                        checked = settings.nextWordPredictionsEnabled,
+                        onCheckedChange = onToggleNextWordPredictions,
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
@@ -585,6 +593,7 @@ private fun SettingsScreenPreview() {
             onSelectToneMode = {},
             onToggleHanzi = {},
             onToggleSpanishAutocorrect = {},
+            onToggleNextWordPredictions = {},
             onToggleSpacebarSwipe = {},
             onToggleNumberRow = {},
             onToggleHaptic = {},

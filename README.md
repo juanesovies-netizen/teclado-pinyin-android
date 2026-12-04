@@ -15,6 +15,7 @@ Teclado personalizado para Android (Kotlin + Jetpack Compose + `InputMethodServi
   - Con el botón dedicado **`🌐 ES / PY`** (pulsación larga abre el selector de teclados del sistema).
 - **Autocorrector completo de Español (al pulsar espacio):** diccionario offline con más de **655,000 palabras válidas** (conjugaciones, plurales, tildes y `ñ`). Corrige automáticamente tildes faltantes (`tambien` → `también`, `espanol` → `español`, `manana` → `mañana`) y errores tipográficos (`porqeu` → `porque`, `tehclado` → `teclado`) al pulsar la barra espaciadora, con sugerencias en la barra superior y deshacer inmediato al pulsar Borrar.
 - **Conversión offline a caracteres chinos (汉字):** diccionario completo integrado (`assets/pinyin_dict.gzbin`) con **26,700+ caracteres individuales con tonos** y **228,900+ palabras, frases y modismos (成语)** ordenados por frecuencia real de uso, con soporte para filtrado exacto por tono (`ma1` → `妈`, `mǎ` → `马`). Activable desde Ajustes o con un toque en **`Pīnyīn / 汉字`** en la barra superior del teclado.
+- **Sugerencias de siguiente palabra (Español y Chino):** predice la siguiente palabra en la barra superior en Español (`como` → `estás`, `te`, `va`, `siempre` → `bien`), en Chino Pinyin con tonos (`nǐ` → `hǎo` → `ma`) y en Chino 汉字 (`你` → `好` → `吗`, `人工` → `智能`, con 22,000+ disparadores y aprendizaje local de pares frecuentes).
 - **Zona de prueba integrada:** prueba todos los modos directamente dentro de la app.
 
 ## Descarga del APK

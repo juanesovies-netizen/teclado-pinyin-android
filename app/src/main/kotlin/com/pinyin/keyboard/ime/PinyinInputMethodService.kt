@@ -23,6 +23,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.pinyin.keyboard.MainActivity
 import com.pinyin.keyboard.engine.HanziDictionary
+import com.pinyin.keyboard.engine.NextWordPredictor
 import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
 import com.pinyin.keyboard.settings.KeyboardSettingsRepository
 import com.pinyin.keyboard.ui.theme.TecladoPinyinTheme
@@ -54,6 +55,7 @@ class PinyinInputMethodService :
     private lateinit var settingsRepository: KeyboardSettingsRepository
     private val dictionary = HanziDictionary()
     private val spanishAutocorrect = SpanishAutocorrectEngine()
+    private val nextWordPredictor = NextWordPredictor()
     private lateinit var controller: PinyinImeController
 
     override fun onCreate() {
@@ -62,8 +64,20 @@ class PinyinInputMethodService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
 
         settingsRepository = KeyboardSettingsRepository(this)
-        controller = PinyinImeController(settingsRepository, dictionary, spanishAutocorrect)
+        controller = PinyinImeController(
+            settingsRepository = settingsRepository,
+            dictionary = dictionary,
+            spanishAutocorrect = spanishAutocorrect,
+            nextWordPredictor = nextWordPredictor,
+        )
 
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { nextWordPredictor.loadFromAssets(applicationContext) }
+                .onFailure { Log.e("PinyinIME", "Failed to load next-word predictions", it) }
+            withContext(Dispatchers.Main.immediate) {
+                controller.onDictionariesLoaded(currentInputConnection)
+            }
+        }
         serviceScope.launch(Dispatchers.IO) {
             runCatching { dictionary.loadFromAssets(applicationContext) }
                 .onFailure { Log.e("PinyinIME", "Failed to load Chinese dictionary", it) }
@@ -116,6 +130,9 @@ class PinyinInputMethodService :
                         onHanziSelected = { controller.onHanziCandidateSelected(it, currentInputConnection) },
                         onSpanishSuggestionSelected = {
                             controller.onSpanishSuggestionSelected(it, currentInputConnection)
+                        },
+                        onChineseNextWordSelected = {
+                            controller.onChineseNextWordSelected(it, currentInputConnection)
                         },
                         onOpenSettings = { openAppSettings() },
                     )

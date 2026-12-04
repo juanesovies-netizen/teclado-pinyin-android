@@ -5,6 +5,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.HanziDictionary
+import com.pinyin.keyboard.engine.NextWordPredictor
 import com.pinyin.keyboard.engine.PinyinToneEngine
 import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
 import com.pinyin.keyboard.settings.KeyboardLanguage
@@ -21,6 +22,12 @@ enum class ShiftState {
     CAPS_LOCK,
 }
 
+data class WordSuggestionChip(
+    val text: String,
+    val isAutocorrect: Boolean = false,
+    val isNextWord: Boolean = false,
+)
+
 private data class AutocorrectUndoState(
     val originalWord: String,
     val correctedWithSpace: String,
@@ -36,8 +43,9 @@ data class KeyboardUiState(
     val hanziCandidates: List<HanziCandidate> = emptyList(),
     val trailingSyllable: String = "",
     val toneVariants: List<String> = emptyList(),
+    val chineseNextSuggestions: List<String> = emptyList(),
     val spanishCurrentWord: String = "",
-    val spanishSuggestions: List<String> = emptyList(),
+    val spanishSuggestions: List<WordSuggestionChip> = emptyList(),
     val spanishAutoCorrection: String? = null,
     val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
 ) {
@@ -49,6 +57,7 @@ class PinyinImeController(
     private val settingsRepository: KeyboardSettingsRepository,
     private val dictionary: HanziDictionary,
     private val spanishAutocorrect: SpanishAutocorrectEngine,
+    private val nextWordPredictor: NextWordPredictor,
 ) {
     val settings: StateFlow<KeyboardSettings> = settingsRepository.settings
 
@@ -160,9 +169,7 @@ class PinyinImeController(
         val current = _uiState.value
         val currentSettings = settings.value
 
-        // Handle Pinyin mode
         if (current.language == KeyboardLanguage.PINYIN) {
-            // 1. Number-to-tone conversion (1..5)
             if (currentSettings.toneInputMode.supportsNumberToTone &&
                 rawText.length == 1 &&
                 rawText[0] in '1'..'5'
@@ -175,7 +182,6 @@ class PinyinImeController(
                 }
             }
 
-            // 2. Hanzi composing mode (letters & toned vowels go into composing buffer)
             if (currentSettings.hanziConversionEnabled &&
                 !current.isSymbolMode &&
                 rawText.all { PinyinToneEngine.isPinyinLetter(it) }
@@ -187,28 +193,70 @@ class PinyinImeController(
                 return
             }
 
-            // If user types punctuation/symbols while composing Hanzi, commit top candidate first
             if (current.hanziComposing.isNotEmpty()) {
                 commitTopCandidateOrRaw(ic)
             }
         }
 
-        // Standard direct commit (Spanish, symbols, or direct Pinyin with accents)
         ic.commitText(rawText, 1)
         consumeSingleShift()
         refreshContextBeforeCursor(ic)
     }
 
-    fun onSpanishSuggestionSelected(suggestion: String, ic: InputConnection?) {
-        if (ic == null || suggestion.isEmpty()) return
+    fun onSpanishSuggestionSelected(chip: WordSuggestionChip, ic: InputConnection?) {
+        if (ic == null || chip.text.isEmpty()) return
         pendingAutocorrectUndo = null
-        val currentWord = _uiState.value.spanishCurrentWord
+        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+
         ic.beginBatchEdit()
-        if (currentWord.isNotEmpty()) {
-            ic.deleteSurroundingText(currentWord.length, 0)
+        if (chip.isNextWord) {
+            val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace()
+            val prevWord = extractLastWordBefore(before)
+            if (prevWord.isNotEmpty()) {
+                nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+            }
+            val toInsert = if (needsLeadingSpace) " ${chip.text} " else "${chip.text} "
+            ic.commitText(toInsert, 1)
+        } else {
+            val currentWord = _uiState.value.spanishCurrentWord
+            if (currentWord.isNotEmpty()) {
+                val beforeCurrent = before.dropLast(currentWord.length)
+                val prevWord = extractLastWordBefore(beforeCurrent)
+                if (prevWord.isNotEmpty()) {
+                    nextWordPredictor.learnSpanishPair(prevWord, chip.text)
+                }
+                ic.deleteSurroundingText(currentWord.length, 0)
+            }
+            ic.commitText("${chip.text} ", 1)
         }
-        ic.commitText("$suggestion ", 1)
         ic.endBatchEdit()
+
+        consumeSingleShift()
+        refreshContextBeforeCursor(ic)
+    }
+
+    fun onChineseNextWordSelected(word: String, ic: InputConnection?) {
+        if (ic == null || word.isEmpty()) return
+        pendingAutocorrectUndo = null
+        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val isHanziMode = settings.value.hanziConversionEnabled
+
+        if (isHanziMode) {
+            val prevCjk = extractTrailingCjk(before)
+            if (prevCjk.isNotEmpty()) {
+                nextWordPredictor.learnHanziPair(prevCjk, word)
+            }
+            ic.commitText(word, 1)
+        } else {
+            val prevPinyin = extractLastPinyinToken(before)
+            if (prevPinyin.isNotEmpty()) {
+                nextWordPredictor.learnPinyinPair(prevPinyin, word)
+            }
+            val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace()
+            val toInsert = if (needsLeadingSpace) " $word " else "$word "
+            ic.commitText(toInsert, 1)
+        }
+
         consumeSingleShift()
         refreshContextBeforeCursor(ic)
     }
@@ -267,6 +315,18 @@ class PinyinImeController(
     fun onHanziCandidateSelected(candidate: HanziCandidate, ic: InputConnection?) {
         if (ic == null) return
         val composing = _uiState.value.hanziComposing
+        val beforeFull = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val displayLen = _uiState.value.hanziComposingDisplay.length
+        val beforeComposing = if (displayLen <= beforeFull.length) {
+            beforeFull.dropLast(displayLen)
+        } else {
+            beforeFull
+        }
+        val prevCjk = extractTrailingCjk(beforeComposing)
+        if (prevCjk.isNotEmpty()) {
+            nextWordPredictor.learnHanziPair(prevCjk, candidate.hanzi)
+        }
+
         ic.beginBatchEdit()
         ic.commitText(candidate.hanzi, 1)
         val remaining = if (candidate.consumedInputLength in 1 until composing.length) {
@@ -284,6 +344,7 @@ class PinyinImeController(
                     hanziComposing = remaining,
                     hanziComposingDisplay = display,
                     hanziCandidates = candidates,
+                    chineseNextSuggestions = emptyList(),
                 )
             }
         } else {
@@ -316,28 +377,44 @@ class PinyinImeController(
             return
         }
 
-        // 2. Spanish Autocorrect on Space!
-        if (current.language == KeyboardLanguage.SPANISH &&
-            currentSettings.spanishAutocorrectEnabled &&
-            !current.isSymbolMode
-        ) {
-            val before = ic.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+
+        // 2. Spanish Autocorrect on Space + bigram learning
+        if (current.language == KeyboardLanguage.SPANISH && !current.isSymbolMode) {
             val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
             if (word.isNotEmpty()) {
-                val correction = current.spanishAutoCorrection?.takeIf { word == current.spanishCurrentWord }
-                    ?: spanishAutocorrect.suggest(word).autoCorrection
-                if (correction != null && correction != word) {
-                    val correctedWithSpace = "$correction "
-                    ic.beginBatchEdit()
-                    ic.deleteSurroundingText(word.length, 0)
-                    ic.commitText(correctedWithSpace, 1)
-                    ic.endBatchEdit()
-                    pendingAutocorrectUndo = AutocorrectUndoState(
-                        originalWord = word,
-                        correctedWithSpace = correctedWithSpace,
-                    )
-                    refreshContextBeforeCursor(ic)
-                    return
+                val prevWord = extractLastWordBefore(before.dropLast(word.length))
+                if (currentSettings.spanishAutocorrectEnabled) {
+                    val correction = current.spanishAutoCorrection?.takeIf { word == current.spanishCurrentWord }
+                        ?: spanishAutocorrect.suggest(word).autoCorrection
+                    if (correction != null && correction != word) {
+                        val correctedWithSpace = "$correction "
+                        ic.beginBatchEdit()
+                        ic.deleteSurroundingText(word.length, 0)
+                        ic.commitText(correctedWithSpace, 1)
+                        ic.endBatchEdit()
+                        if (prevWord.isNotEmpty()) {
+                            nextWordPredictor.learnSpanishPair(prevWord, correction)
+                        }
+                        pendingAutocorrectUndo = AutocorrectUndoState(
+                            originalWord = word,
+                            correctedWithSpace = correctedWithSpace,
+                        )
+                        refreshContextBeforeCursor(ic)
+                        return
+                    }
+                }
+                if (prevWord.isNotEmpty()) {
+                    nextWordPredictor.learnSpanishPair(prevWord, word)
+                }
+            }
+        } else if (current.language == KeyboardLanguage.PINYIN && !currentSettings.hanziConversionEnabled) {
+            // Learn Pinyin word pairs on Space
+            val currentToken = extractLastPinyinToken(before)
+            if (currentToken.isNotEmpty()) {
+                val prevToken = extractLastPinyinToken(before.dropLast(currentToken.length))
+                if (prevToken.isNotEmpty()) {
+                    nextWordPredictor.learnPinyinPair(prevToken, currentToken)
                 }
             }
         }
@@ -351,7 +428,6 @@ class PinyinImeController(
         if (ic == null) return
         val current = _uiState.value
 
-        // 1. Hanzi composing deletion
         if (current.hanziComposing.isNotEmpty()) {
             val shortened = current.hanziComposing.dropLast(1)
             if (shortened.isEmpty()) {
@@ -370,7 +446,6 @@ class PinyinImeController(
             return
         }
 
-        // 2. Immediate undo of Spanish spacebar autocorrection (restores original typed word!)
         val undo = pendingAutocorrectUndo
         if (undo != null) {
             pendingAutocorrectUndo = null
@@ -452,6 +527,7 @@ class PinyinImeController(
                 hanziComposing = newComposing,
                 hanziComposingDisplay = display,
                 hanziCandidates = candidates,
+                chineseNextSuggestions = emptyList(),
             )
         }
     }
@@ -495,37 +571,146 @@ class PinyinImeController(
     }
 
     private fun refreshContextBeforeCursor(ic: InputConnection?) {
-        val before = ic?.getTextBeforeCursor(32, 0)?.toString().orEmpty()
+        val before = ic?.getTextBeforeCursor(48, 0)?.toString().orEmpty()
         val lang = _uiState.value.language
+        val currentSettings = settings.value
+
         if (lang == KeyboardLanguage.SPANISH) {
             val word = SpanishAutocorrectEngine.extractTrailingSpanishWord(before)
-            val result = if (word.isNotEmpty() && settings.value.spanishAutocorrectEnabled) {
-                spanishAutocorrect.suggest(word)
+            val chips = ArrayList<WordSuggestionChip>(6)
+            var autoCorrection: String? = null
+
+            if (word.isEmpty()) {
+                // Cursor is after space / punctuation / start -> pure next-word predictions!
+                if (currentSettings.nextWordPredictionsEnabled) {
+                    nextWordPredictor.predictSpanishNext(before, maxResults = 6).forEach { next ->
+                        chips.add(WordSuggestionChip(text = next, isAutocorrect = false, isNextWord = true))
+                    }
+                }
             } else {
-                com.pinyin.keyboard.engine.SpanishSuggestionResult(emptyList(), null)
+                val acResult = if (currentSettings.spanishAutocorrectEnabled) {
+                    spanishAutocorrect.suggest(word, maxSuggestions = 5)
+                } else {
+                    com.pinyin.keyboard.engine.SpanishSuggestionResult(emptyList(), null)
+                }
+                autoCorrection = acResult.autoCorrection
+                val isValid = spanishAutocorrect.isValidWord(word)
+
+                if (!isValid || autoCorrection != null) {
+                    // Misspelled word: prioritize spelling autocorrections
+                    acResult.suggestions.forEachIndexed { idx, s ->
+                        chips.add(
+                            WordSuggestionChip(
+                                text = s,
+                                isAutocorrect = idx == 0 && s == autoCorrection,
+                                isNextWord = false,
+                            )
+                        )
+                    }
+                } else {
+                    // Valid complete word (e.g. "como", "hola", "buenos"):
+                    // 1) Include exact accent/ñ sibling first if one exists (e.g. "cómo" for "como")
+                    val foldedWord = SpanishAutocorrectEngine.foldSpanish(word)
+                    acResult.suggestions
+                        .filter { SpanishAutocorrectEngine.foldSpanish(it) == foldedWord }
+                        .take(1)
+                        .forEach { sibling ->
+                            chips.add(WordSuggestionChip(text = sibling, isAutocorrect = false, isNextWord = false))
+                        }
+
+                    // 2) Show next-word predictions right away (e.g. "estás", "te", "va", "siempre" after "como"!)
+                    if (currentSettings.nextWordPredictionsEnabled) {
+                        val nextWords = nextWordPredictor.predictSpanishNext("$word ", maxResults = 5)
+                        for (nw in nextWords) {
+                            if (chips.size >= 5) break
+                            if (chips.none { it.text.equals(nw, ignoreCase = true) }) {
+                                chips.add(WordSuggestionChip(text = nw, isAutocorrect = false, isNextWord = true))
+                            }
+                        }
+                    }
+
+                    // 3) Fill remaining slots with prefix completions
+                    for (s in acResult.suggestions) {
+                        if (chips.size >= 6) break
+                        if (chips.none { it.text.equals(s, ignoreCase = true) }) {
+                            chips.add(WordSuggestionChip(text = s, isAutocorrect = false, isNextWord = false))
+                        }
+                    }
+                }
             }
+
             _uiState.update {
                 it.copy(
                     trailingSyllable = "",
                     toneVariants = emptyList(),
+                    chineseNextSuggestions = emptyList(),
                     spanishCurrentWord = word,
-                    spanishSuggestions = result.suggestions,
-                    spanishAutoCorrection = result.autoCorrection,
+                    spanishSuggestions = chips,
+                    spanishAutoCorrection = autoCorrection,
                 )
             }
         } else {
             val syllable = PinyinToneEngine.extractTrailingSyllable(before)
             val variants = if (syllable.isNotEmpty()) PinyinToneEngine.allToneVariants(syllable) else emptyList()
+
+            val chineseNext = if (currentSettings.nextWordPredictionsEnabled && _uiState.value.hanziComposing.isEmpty()) {
+                if (currentSettings.hanziConversionEnabled) {
+                    nextWordPredictor.predictHanziNext(before, maxResults = 8)
+                } else {
+                    if (syllable.isEmpty()) {
+                        nextWordPredictor.predictPinyinNext(before, maxResults = 6)
+                    } else if (!currentSettings.toneInputMode.supportsToneBar) {
+                        val lookup = PinyinToneEngine.toLookupKey(syllable)
+                        if (lookup in PinyinToneEngine.validSyllables || PinyinToneEngine.extractToneNumber(syllable) in 1..4) {
+                            nextWordPredictor.predictPinyinNext("$before ", maxResults = 6)
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+            } else {
+                emptyList()
+            }
+
             _uiState.update {
                 it.copy(
                     trailingSyllable = syllable,
                     toneVariants = variants,
+                    chineseNextSuggestions = chineseNext,
                     spanishCurrentWord = "",
                     spanishSuggestions = emptyList(),
                     spanishAutoCorrection = null,
                 )
             }
         }
+    }
+
+    private fun extractLastWordBefore(text: String): String {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return ""
+        return SpanishAutocorrectEngine.extractTrailingSpanishWord(trimmed)
+    }
+
+    private fun extractLastPinyinToken(text: String): String {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return ""
+        var start = trimmed.length
+        while (start > 0 && PinyinToneEngine.isPinyinLetter(trimmed[start - 1])) {
+            start--
+        }
+        return trimmed.substring(start)
+    }
+
+    private fun extractTrailingCjk(text: String): String {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return ""
+        var start = trimmed.length
+        while (start > 0 && NextWordPredictor.isCjkChar(trimmed[start - 1]) && trimmed.length - start < 3) {
+            start--
+        }
+        return trimmed.substring(start)
     }
 
     private fun consumeSingleShift() {
