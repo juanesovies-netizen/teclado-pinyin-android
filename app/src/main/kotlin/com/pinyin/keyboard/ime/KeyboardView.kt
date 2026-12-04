@@ -514,150 +514,42 @@ private fun KeyboardToolbar(
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Center/Left scrollable suggestion / tone strip
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (palette.borderless) 4.dp else 6.dp),
-        ) {
-            when {
-                // 1. Active Hanzi composition candidates
-                uiState.language == KeyboardLanguage.PINYIN &&
-                    settings.hanziConversionEnabled &&
-                    uiState.hanziComposing.isNotEmpty() -> {
-                    Text(
-                        text = uiState.hanziComposingDisplay,
-                        color = palette.hintText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    if (uiState.hanziCandidates.isEmpty()) {
-                        Text(
-                            text = "Sin coincidencias",
-                            color = palette.hintText,
-                            fontSize = 13.sp,
-                        )
-                    } else {
-                        uiState.hanziCandidates.forEachIndexed { index, candidate ->
-                            ToolbarChip(
-                                text = candidate.hanzi,
-                                highlighted = index == 0,
-                                palette = palette,
-                                fontSizeSp = 19,
-                                onClick = { onHanziSelected(candidate) },
-                            )
-                        }
-                    }
-                }
-
-                // 2. Pinyin Tone Bar mode (when actively typing a syllable)
-                uiState.language == KeyboardLanguage.PINYIN &&
-                    settings.toneInputMode.supportsToneBar &&
-                    uiState.toneVariants.isNotEmpty() -> {
-                    uiState.toneVariants.forEach { variant ->
-                        ToolbarChip(
-                            text = variant,
-                            highlighted = false,
-                            palette = palette,
-                            fontSizeSp = 17,
-                            onClick = { onToneVariantSelected(variant) },
-                        )
-                    }
-                    if (uiState.trailingSyllable.contains('u', ignoreCase = true) ||
-                        uiState.trailingSyllable.contains('v', ignoreCase = true)
-                    ) {
-                        ToolbarChip(
-                            text = "ü",
-                            highlighted = false,
-                            palette = palette,
-                            fontSizeSp = 16,
-                            onClick = onUmlautTap,
-                        )
-                    }
-                }
-
-                // 3. Chinese next-word suggestions (works in BOTH Hanzi 汉字 and Pinyin with tones!)
-                uiState.language == KeyboardLanguage.PINYIN &&
-                    settings.nextWordPredictionsEnabled &&
-                    uiState.chineseNextSuggestions.isNotEmpty() -> {
-                    val chipFontSize = if (settings.hanziConversionEnabled) 18 else 16
-                    uiState.chineseNextSuggestions.forEach { suggestion ->
-                        ToolbarChip(
-                            text = suggestion,
-                            highlighted = false,
-                            palette = palette,
-                            fontSizeSp = chipFontSize,
-                            onClick = { onChineseNextWordSelected(suggestion) },
-                        )
-                    }
-                }
-
-                // 4. Pinyin Tone Bar idle tone marks
-                uiState.language == KeyboardLanguage.PINYIN && settings.toneInputMode.supportsToneBar -> {
-                    listOf("ˉ" to 1, "ˊ" to 2, "ˇ" to 3, "ˋ" to 4).forEach { (mark, tone) ->
-                        ToolbarChip(
-                            text = "$tone $mark",
-                            highlighted = false,
-                            palette = palette,
-                            fontSizeSp = 14,
-                            onClick = { onToneMarkTap(tone) },
-                        )
-                    }
-                    ToolbarChip(
-                        text = "ü",
-                        highlighted = false,
+        if (uiState.language == KeyboardLanguage.SPANISH || uiState.language == KeyboardLanguage.ENGLISH) {
+            // Fixed 3-slot suggestion bar (Left | Center | Right) for Spanish & English
+            val slots = uiState.latinSuggestions
+            if (slots.hasAny) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LatinSuggestionSlot(
+                        chip = slots.left,
+                        isCenter = false,
                         palette = palette,
-                        fontSizeSp = 16,
-                        onClick = onUmlautTap,
+                        onSelect = onLatinSuggestionSelected,
+                    )
+                    LatinSuggestionSlot(
+                        chip = slots.center,
+                        isCenter = true,
+                        palette = palette,
+                        onSelect = onLatinSuggestionSelected,
+                    )
+                    LatinSuggestionSlot(
+                        chip = slots.right,
+                        isCenter = false,
+                        palette = palette,
+                        onSelect = onLatinSuggestionSelected,
                     )
                 }
-
-                // 5. Informational status hint in Pinyin mode
-                uiState.language == KeyboardLanguage.PINYIN -> {
-                    val hintText = when {
-                        settings.hanziConversionEnabled -> "Pinyin → 汉字"
-                        settings.toneInputMode.supportsNumberToTone -> "ni3 → nǐ · lv4 → lǜ"
-                        else -> "Mantén vocal (a e i o u v)"
-                    }
-                    Text(
-                        text = hintText,
-                        color = palette.hintText,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-
-                // 6. Spanish & English autocorrect, verbatim, and next-word suggestion chips
-                (uiState.language == KeyboardLanguage.SPANISH || uiState.language == KeyboardLanguage.ENGLISH) &&
-                    uiState.latinSuggestions.isNotEmpty() -> {
-                    uiState.latinSuggestions.forEachIndexed { idx, chip ->
-                        if (palette.borderless && idx > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(16.dp)
-                                    .background(palette.divider),
-                            )
-                        }
-                        val displayText = if (chip.isVerbatim) "\"${chip.text}\"" else chip.text
-                        ToolbarChip(
-                            text = displayText,
-                            highlighted = chip.isAutocorrect,
-                            muted = chip.isVerbatim,
-                            palette = palette,
-                            fontSizeSp = 16,
-                            onClick = { onLatinSuggestionSelected(chip) },
-                        )
-                    }
-                }
-
-                else -> {
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                     Text(
                         text = if (uiState.language == KeyboardLanguage.ENGLISH) "English" else "Español",
                         color = palette.hintText,
@@ -666,6 +558,121 @@ private fun KeyboardToolbar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 6.dp),
                     )
+                }
+            }
+        } else {
+            // Horizontally scrollable candidate / tone / prediction bar for Chinese (Pinyin & Hanzi)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (palette.borderless) 4.dp else 6.dp),
+            ) {
+                when {
+                    // 1. Active Hanzi composition candidates
+                    settings.hanziConversionEnabled && uiState.hanziComposing.isNotEmpty() -> {
+                        Text(
+                            text = uiState.hanziComposingDisplay,
+                            color = palette.hintText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        if (uiState.hanziCandidates.isEmpty()) {
+                            Text(
+                                text = "Sin coincidencias",
+                                color = palette.hintText,
+                                fontSize = 13.sp,
+                            )
+                        } else {
+                            uiState.hanziCandidates.forEachIndexed { index, candidate ->
+                                ToolbarChip(
+                                    text = candidate.hanzi,
+                                    highlighted = index == 0,
+                                    palette = palette,
+                                    fontSizeSp = 19,
+                                    onClick = { onHanziSelected(candidate) },
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Pinyin Tone Bar mode (when actively typing a syllable)
+                    settings.toneInputMode.supportsToneBar && uiState.toneVariants.isNotEmpty() -> {
+                        uiState.toneVariants.forEach { variant ->
+                            ToolbarChip(
+                                text = variant,
+                                highlighted = false,
+                                palette = palette,
+                                fontSizeSp = 17,
+                                onClick = { onToneVariantSelected(variant) },
+                            )
+                        }
+                        if (uiState.trailingSyllable.contains('u', ignoreCase = true) ||
+                            uiState.trailingSyllable.contains('v', ignoreCase = true)
+                        ) {
+                            ToolbarChip(
+                                text = "ü",
+                                highlighted = false,
+                                palette = palette,
+                                fontSizeSp = 16,
+                                onClick = onUmlautTap,
+                            )
+                        }
+                    }
+
+                    // 3. Chinese next-word suggestions (works in BOTH Hanzi 汉字 and Pinyin with tones!)
+                    settings.nextWordPredictionsEnabled && uiState.chineseNextSuggestions.isNotEmpty() -> {
+                        val chipFontSize = if (settings.hanziConversionEnabled) 18 else 16
+                        uiState.chineseNextSuggestions.forEach { suggestion ->
+                            ToolbarChip(
+                                text = suggestion,
+                                highlighted = false,
+                                palette = palette,
+                                fontSizeSp = chipFontSize,
+                                onClick = { onChineseNextWordSelected(suggestion) },
+                            )
+                        }
+                    }
+
+                    // 4. Pinyin Tone Bar idle tone marks
+                    settings.toneInputMode.supportsToneBar -> {
+                        listOf("ˉ" to 1, "ˊ" to 2, "ˇ" to 3, "ˋ" to 4).forEach { (mark, tone) ->
+                            ToolbarChip(
+                                text = "$tone $mark",
+                                highlighted = false,
+                                palette = palette,
+                                fontSizeSp = 14,
+                                onClick = { onToneMarkTap(tone) },
+                            )
+                        }
+                        ToolbarChip(
+                            text = "ü",
+                            highlighted = false,
+                            palette = palette,
+                            fontSizeSp = 16,
+                            onClick = onUmlautTap,
+                        )
+                    }
+
+                    // 5. Informational status hint in Pinyin mode
+                    else -> {
+                        val hintText = when {
+                            settings.hanziConversionEnabled -> "Pinyin → 汉字"
+                            settings.toneInputMode.supportsNumberToTone -> "ni3 → nǐ · lv4 → lǜ"
+                            else -> "Mantén vocal (a e i o u v)"
+                        }
+                        Text(
+                            text = hintText,
+                            color = palette.hintText,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -696,6 +703,49 @@ private fun KeyboardToolbar(
                 contentDescription = "Ajustes",
                 tint = palette.hintText,
                 modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.LatinSuggestionSlot(
+    chip: WordSuggestionChip?,
+    isCenter: Boolean,
+    palette: KeyboardPalette,
+    onSelect: (WordSuggestionChip) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .then(
+                if (chip != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(chip) }
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (chip != null) {
+            val isHighlighted = isCenter && chip.isAutocorrect
+            val textColor = when {
+                isHighlighted && !palette.borderless -> palette.chipActiveBackground
+                isCenter -> palette.keyText
+                else -> palette.keyText.copy(alpha = 0.90f)
+            }
+            Text(
+                text = chip.text,
+                color = textColor,
+                fontSize = 17.sp,
+                fontWeight = if (isHighlighted || isCenter) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

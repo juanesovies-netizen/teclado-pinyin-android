@@ -30,6 +30,15 @@ data class WordSuggestionChip(
     val isVerbatim: Boolean = false,
 )
 
+data class LatinSuggestionSlots(
+    val left: WordSuggestionChip? = null,
+    val center: WordSuggestionChip? = null,
+    val right: WordSuggestionChip? = null,
+) {
+    val hasAny: Boolean
+        get() = left != null || center != null || right != null
+}
+
 private data class AutocorrectUndoState(
     val originalWord: String,
     val correctedWithSpace: String,
@@ -47,7 +56,7 @@ data class KeyboardUiState(
     val toneVariants: List<String> = emptyList(),
     val chineseNextSuggestions: List<String> = emptyList(),
     val latinCurrentWord: String = "",
-    val latinSuggestions: List<WordSuggestionChip> = emptyList(),
+    val latinSuggestions: LatinSuggestionSlots = LatinSuggestionSlots(),
     val latinAutoCorrection: String? = null,
     val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
 ) {
@@ -621,19 +630,22 @@ class PinyinImeController(
         if (lang == KeyboardLanguage.SPANISH || lang == KeyboardLanguage.ENGLISH) {
             val isSpanish = lang == KeyboardLanguage.SPANISH
             val word = extractTrailingLatinWord(before, lang)
-            val chips = ArrayList<WordSuggestionChip>(7)
+            var slots = LatinSuggestionSlots()
             var autoCorrection: String? = null
 
             if (word.isEmpty()) {
+                // After space / sentence start: 3 next-word predictions -> Left (#2) | Center (#1) | Right (#3)
                 if (currentSettings.nextWordPredictionsEnabled) {
                     val preds = if (isSpanish) {
-                        nextWordPredictor.predictSpanishNext(before, maxResults = 6)
+                        nextWordPredictor.predictSpanishNext(before, maxResults = 3)
                     } else {
-                        nextWordPredictor.predictEnglishNext(before, maxResults = 6)
+                        nextWordPredictor.predictEnglishNext(before, maxResults = 3)
                     }
-                    preds.forEach { next ->
-                        chips.add(WordSuggestionChip(text = next, isAutocorrect = false, isNextWord = true))
-                    }
+                    slots = LatinSuggestionSlots(
+                        left = preds.getOrNull(1)?.let { WordSuggestionChip(text = it, isNextWord = true) },
+                        center = preds.getOrNull(0)?.let { WordSuggestionChip(text = it, isNextWord = true) },
+                        right = preds.getOrNull(2)?.let { WordSuggestionChip(text = it, isNextWord = true) },
+                    )
                 }
             } else {
                 val suggestionsList: List<String>
@@ -659,38 +671,38 @@ class PinyinImeController(
                 }
 
                 if (!isValid || autoCorrection != null) {
-                    // Always include the exact verbatim word as typed (even if not in dictionary!)
-                    // so the user can tap it to keep it without autocorrection and learn it.
-                    chips.add(
-                        WordSuggestionChip(
-                            text = word,
-                            isAutocorrect = false,
-                            isNextWord = false,
-                            isVerbatim = true,
-                        )
-                    )
-                    suggestionsList.forEachIndexed { idx, s ->
-                        if (s != word) {
-                            chips.add(
-                                WordSuggestionChip(
-                                    text = s,
-                                    isAutocorrect = idx == 0 && s == autoCorrection,
-                                    isNextWord = false,
-                                    isVerbatim = false,
-                                )
-                            )
-                        }
+                    // Misspelled / unknown word:
+                    // Left = exact word as typed (verbatim, keep without autocorrect)
+                    // Center = autocorrection applied on Space (or top suggestion)
+                    // Right = another word suggestion
+                    val leftChip = WordSuggestionChip(text = word, isVerbatim = true)
+                    val centerWord = autoCorrection ?: suggestionsList.firstOrNull { !it.equals(word, ignoreCase = false) }
+                    val centerChip = centerWord?.let {
+                        WordSuggestionChip(text = it, isAutocorrect = (it == autoCorrection))
                     }
+                    val rightWord = suggestionsList.firstOrNull {
+                        it != word && it != centerWord
+                    }
+                    val rightChip = rightWord?.let { WordSuggestionChip(text = it) }
+                    slots = LatinSuggestionSlots(
+                        left = leftChip,
+                        center = centerChip,
+                        right = rightChip,
+                    )
                 } else {
-                    // Valid complete word:
-                    // 1) Exact accent/contraction sibling if any (e.g. "cómo" for "como")
+                    // Correctly spelled word:
+                    // Center = the valid word itself
+                    // Left & Right = two word suggestions (accent/contraction sibling, next-word, or completions)
+                    val sideChips = ArrayList<WordSuggestionChip>(2)
+
                     val foldedWord = if (isSpanish) {
                         SpanishAutocorrectEngine.foldSpanish(word)
                     } else {
                         EnglishAutocorrectEngine.foldEnglish(word)
                     }
+                    // 1) Exact accent/contraction sibling (e.g., "cómo" for "como")
                     suggestionsList
-                        .filter { cand ->
+                        .firstOrNull { cand ->
                             val cf = if (isSpanish) {
                                 SpanishAutocorrectEngine.foldSpanish(cand)
                             } else {
@@ -698,33 +710,44 @@ class PinyinImeController(
                             }
                             cf == foldedWord && cand != word
                         }
-                        .take(1)
-                        .forEach { sibling ->
-                            chips.add(WordSuggestionChip(text = sibling, isAutocorrect = false, isNextWord = false))
+                        ?.let { sibling ->
+                            sideChips.add(WordSuggestionChip(text = sibling, isNextWord = false))
                         }
 
-                    // 2) Next-word predictions right away (e.g. "como" -> "estás", "how" -> "are")
-                    if (currentSettings.nextWordPredictionsEnabled) {
+                    // 2) Next-word predictions (e.g., "estás", "te" for "como")
+                    if (currentSettings.nextWordPredictionsEnabled && sideChips.size < 2) {
                         val nextWords = if (isSpanish) {
-                            nextWordPredictor.predictSpanishNext("$word ", maxResults = 5)
+                            nextWordPredictor.predictSpanishNext("$word ", maxResults = 3)
                         } else {
-                            nextWordPredictor.predictEnglishNext("$word ", maxResults = 5)
+                            nextWordPredictor.predictEnglishNext("$word ", maxResults = 3)
                         }
                         for (nw in nextWords) {
-                            if (chips.size >= 5) break
-                            if (chips.none { it.text.equals(nw, ignoreCase = true) }) {
-                                chips.add(WordSuggestionChip(text = nw, isAutocorrect = false, isNextWord = true))
+                            if (sideChips.size >= 2) break
+                            if (!nw.equals(word, ignoreCase = true) &&
+                                sideChips.none { it.text.equals(nw, ignoreCase = true) }
+                            ) {
+                                sideChips.add(WordSuggestionChip(text = nw, isNextWord = true))
                             }
                         }
                     }
 
-                    // 3) Remaining prefix completions
-                    for (s in suggestionsList) {
-                        if (chips.size >= 6) break
-                        if (chips.none { it.text.equals(s, ignoreCase = true) }) {
-                            chips.add(WordSuggestionChip(text = s, isAutocorrect = false, isNextWord = false))
+                    // 3) Fallback to prefix completions if still < 2 side suggestions
+                    if (sideChips.size < 2) {
+                        for (s in suggestionsList) {
+                            if (sideChips.size >= 2) break
+                            if (!s.equals(word, ignoreCase = true) &&
+                                sideChips.none { it.text.equals(s, ignoreCase = true) }
+                            ) {
+                                sideChips.add(WordSuggestionChip(text = s, isNextWord = false))
+                            }
                         }
                     }
+
+                    slots = LatinSuggestionSlots(
+                        left = sideChips.getOrNull(0),
+                        center = WordSuggestionChip(text = word, isVerbatim = true),
+                        right = sideChips.getOrNull(1),
+                    )
                 }
             }
 
@@ -734,7 +757,7 @@ class PinyinImeController(
                     toneVariants = emptyList(),
                     chineseNextSuggestions = emptyList(),
                     latinCurrentWord = word,
-                    latinSuggestions = chips,
+                    latinSuggestions = slots,
                     latinAutoCorrection = autoCorrection,
                 )
             }
@@ -769,7 +792,7 @@ class PinyinImeController(
                     toneVariants = variants,
                     chineseNextSuggestions = chineseNext,
                     latinCurrentWord = "",
-                    latinSuggestions = emptyList(),
+                    latinSuggestions = LatinSuggestionSlots(),
                     latinAutoCorrection = null,
                 )
             }

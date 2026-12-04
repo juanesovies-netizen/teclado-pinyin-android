@@ -212,7 +212,7 @@ fun SettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
                         title = "Autocorrector (Español e Inglés)",
-                        subtitle = "Corrige automáticamente ortografía, tildes, ñ y contracciones al pulsar espacio. Toca la palabra entre comillas en la barra para escribirla sin corrección.",
+                        subtitle = "Corrige automáticamente al pulsar espacio. La barra muestra 3 opciones: izquierda conserva tu palabra literal, centro muestra la corrección y derecha otra sugerencia.",
                         checked = settings.spanishAutocorrectEnabled,
                         onCheckedChange = onToggleSpanishAutocorrect,
                     )
