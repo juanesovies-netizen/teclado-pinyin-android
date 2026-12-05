@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,12 +33,19 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.PinyinToneEngine
+import com.pinyin.keyboard.engine.TranslationLanguage
+import com.pinyin.keyboard.engine.TranslationLanguages
 import com.pinyin.keyboard.settings.KeyboardLanguage
 import com.pinyin.keyboard.settings.KeyboardSettings
 import com.pinyin.keyboard.settings.KeyboardThemeMode
@@ -214,6 +225,14 @@ fun PinyinKeyboardScreen(
     onHanziSelected: (HanziCandidate) -> Unit,
     onLatinSuggestionSelected: (WordSuggestionChip) -> Unit,
     onChineseNextWordSelected: (String) -> Unit,
+    onToggleTranslator: () -> Unit,
+    onCloseTranslator: () -> Unit,
+    onOpenTranslatorPicker: (TranslatorPickerTarget) -> Unit,
+    onCloseTranslatorPicker: () -> Unit,
+    onSelectTranslatorLanguage: (String) -> Unit,
+    onSwapTranslatorLanguages: () -> Unit,
+    onClearTranslatorInput: () -> Unit,
+    onInsertTranslation: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val palette = when (settings.themeMode) {
@@ -304,6 +323,53 @@ fun PinyinKeyboardScreen(
                 .fillMaxWidth()
                 .padding(bottom = 4.dp),
         ) {
+            // Inline Online Translator Panel or 100+ Language Picker (when active)
+            if (uiState.translator.isActive) {
+                if (uiState.translator.pickerTarget != TranslatorPickerTarget.NONE) {
+                    TranslatorLanguagePicker(
+                        translator = uiState.translator,
+                        palette = palette,
+                        onSelectLanguage = { code ->
+                            performKeyHaptic()
+                            onSelectTranslatorLanguage(code)
+                        },
+                        onClosePicker = {
+                            performKeyHaptic()
+                            onCloseTranslatorPicker()
+                        },
+                    )
+                } else {
+                    TranslatorPanel(
+                        translator = uiState.translator,
+                        palette = palette,
+                        onOpenPicker = { target ->
+                            performKeyHaptic()
+                            onOpenTranslatorPicker(target)
+                        },
+                        onSwapLanguages = {
+                            performKeyHaptic()
+                            onSwapTranslatorLanguages()
+                        },
+                        onClearInput = {
+                            performKeyHaptic()
+                            onClearTranslatorInput()
+                        },
+                        onInsertTranslation = { useRomanization ->
+                            performKeyHaptic()
+                            onInsertTranslation(useRomanization)
+                        },
+                        onRetry = {
+                            performKeyHaptic()
+                            onEnter()
+                        },
+                        onClose = {
+                            performKeyHaptic()
+                            onCloseTranslator()
+                        },
+                    )
+                }
+            }
+
             // Top Smart Bar: Suggestions / Hanzi candidates / Tone Bar / Quick mode & settings
             KeyboardToolbar(
                 uiState = uiState,
@@ -336,6 +402,10 @@ fun PinyinKeyboardScreen(
                 onToggleHanzi = {
                     performKeyHaptic()
                     onToggleHanzi()
+                },
+                onToggleTranslator = {
+                    performKeyHaptic()
+                    onToggleTranslator()
                 },
                 onOpenSettings = {
                     performKeyHaptic()
@@ -504,6 +574,7 @@ private fun KeyboardToolbar(
     onToneVariantSelected: (String) -> Unit,
     onUmlautTap: () -> Unit,
     onToggleHanzi: () -> Unit,
+    onToggleTranslator: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Row(
@@ -679,7 +750,7 @@ private fun KeyboardToolbar(
 
         Spacer(modifier = Modifier.width(4.dp))
 
-        // Right quick controls: Pinyin/Hanzi toggle pill (when in Pinyin) + Settings gear
+        // Right quick controls: Pinyin/Hanzi toggle pill (when in Pinyin) + Translator aあ + Settings gear
         if (uiState.language == KeyboardLanguage.PINYIN) {
             ToolbarChip(
                 text = if (settings.hanziConversionEnabled) "汉字" else "Pīnyīn",
@@ -689,6 +760,28 @@ private fun KeyboardToolbar(
                 onClick = onToggleHanzi,
             )
             Spacer(modifier = Modifier.width(2.dp))
+        }
+
+        if (settings.onlineTranslatorEnabled) {
+            val translatorActive = uiState.translator.isActive
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (translatorActive) palette.chipActiveBackground else Color.Transparent)
+                    .clickable(onClick = onToggleTranslator)
+                    .padding(horizontal = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "aあ",
+                    color = if (translatorActive) palette.chipActiveText else palette.hintText,
+                    fontSize = 14.sp,
+                    fontWeight = if (translatorActive) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            Spacer(modifier = Modifier.width(1.dp))
         }
 
         Box(
@@ -706,6 +799,473 @@ private fun KeyboardToolbar(
             )
         }
     }
+}
+
+@Composable
+private fun TranslatorPanel(
+    translator: TranslatorUiState,
+    palette: KeyboardPalette,
+    onOpenPicker: (TranslatorPickerTarget) -> Unit,
+    onSwapLanguages: () -> Unit,
+    onClearInput: () -> Unit,
+    onInsertTranslation: (useRomanization: Boolean) -> Unit,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val panelBg = if (palette.borderless) Color(0xFF0C0C0E) else palette.toolbarBackground
+    val pillBg = if (palette.borderless) Color(0xFF1A1A1E) else palette.chipBackground
+    val inputBg = if (palette.borderless) Color(0xFF141417) else palette.keyBackground
+    val sourceLang = TranslationLanguages.findByCode(translator.sourceLangCode)
+    val targetLang = TranslationLanguages.findByCode(translator.targetLangCode)
+
+    val sourceLabel = if (translator.sourceLangCode == "auto" && !translator.detectedSourceCode.isNullOrBlank()) {
+        val detected = TranslationLanguages.findByCode(translator.detectedSourceCode)
+        "Auto (${detected.shortName})"
+    } else if (translator.sourceLangCode == "auto") {
+        "Auto"
+    } else {
+        sourceLang.displayName
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(panelBg)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        // Row 1: Language pair selector + Swap + Close
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TranslatorLangPill(
+                label = sourceLabel,
+                background = pillBg,
+                textColor = palette.keyText,
+                hintColor = palette.hintText,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenPicker(TranslatorPickerTarget.SOURCE) },
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onSwapLanguages),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = "Intercambiar idiomas",
+                    tint = palette.chipActiveText,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
+            TranslatorLangPill(
+                label = targetLang.displayName,
+                background = pillBg,
+                textColor = palette.keyText,
+                hintColor = palette.hintText,
+                modifier = Modifier.weight(1f),
+                onClick = { onOpenPicker(TranslatorPickerTarget.TARGET) },
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cerrar traductor",
+                    tint = palette.hintText,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // Row 2: Live Source Text Box
+        val inputScrollState = rememberScrollState()
+        LaunchedEffect(translator.inputText) {
+            inputScrollState.scrollTo(inputScrollState.maxValue)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(inputBg)
+                .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(inputScrollState),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (translator.inputText.isEmpty()) {
+                    Text(
+                        text = "Escribe aquí para traducir...",
+                        color = palette.hintText,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                    )
+                } else {
+                    Text(
+                        text = "${translator.inputText}|",
+                        color = palette.keyText,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (translator.inputText.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onClearInput),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Borrar texto",
+                        tint = palette.hintText,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+
+        // Row 3: Live Translation Result + Pinyin / Insert actions
+        if (translator.isLoading || translator.errorMessage != null || translator.translatedText.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pillBg)
+                    .clickable(enabled = translator.translatedText.isNotEmpty()) {
+                        onInsertTranslation(false)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    when {
+                        translator.errorMessage != null -> {
+                            Text(
+                                text = translator.errorMessage,
+                                color = Color(0xFFFF8A80),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        translator.translatedText.isNotEmpty() -> {
+                            Text(
+                                text = translator.translatedText,
+                                color = palette.keyText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!translator.romanization.isNullOrBlank()) {
+                                Text(
+                                    text = translator.romanization,
+                                    color = palette.chipActiveText,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        else -> {
+                            Text(
+                                text = "Traduciendo...",
+                                color = palette.hintText,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                if (translator.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = palette.chipActiveText,
+                    )
+                } else if (translator.errorMessage != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.chipActiveBackground)
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Reintentar",
+                            color = palette.chipActiveText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                } else if (translator.translatedText.isNotEmpty()) {
+                    if (!translator.romanization.isNullOrBlank()) {
+                        val romanLabel = if (TranslationLanguages.isChineseCode(translator.targetLangCode)) {
+                            "Pīnyīn"
+                        } else {
+                            "ABC"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, palette.chipActiveText.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                .clickable { onInsertTranslation(true) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = romanLabel,
+                                color = palette.chipActiveText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.chipActiveBackground)
+                            .clickable { onInsertTranslation(false) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Insertar traducción",
+                            tint = palette.chipActiveText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
+}
+
+@Composable
+private fun TranslatorLangPill(
+    label: String,
+    background: Color,
+    textColor: Color,
+    hintColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(
+            imageVector = Icons.Rounded.ArrowDropDown,
+            contentDescription = null,
+            tint = hintColor,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun TranslatorLanguagePicker(
+    translator: TranslatorUiState,
+    palette: KeyboardPalette,
+    onSelectLanguage: (String) -> Unit,
+    onClosePicker: () -> Unit,
+) {
+    val isSource = translator.pickerTarget == TranslatorPickerTarget.SOURCE
+    val selectedCode = if (isSource) translator.sourceLangCode else translator.targetLangCode
+    val filtered = remember(translator.pickerQuery, isSource) {
+        TranslationLanguages.search(translator.pickerQuery, includeAuto = isSource)
+    }
+    val panelBg = if (palette.borderless) Color(0xFF0C0C0E) else palette.toolbarBackground
+    val inputBg = if (palette.borderless) Color(0xFF16161A) else palette.keyBackground
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(176.dp)
+            .background(panelBg)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        // Search header (type directly on keyboard to filter 100+ languages!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClosePicker),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Volver",
+                    tint = palette.hintText,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(inputBg)
+                    .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = palette.hintText,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = if (translator.pickerQuery.isEmpty()) {
+                        if (isSource) "Idioma origen (escribe para buscar...)" else "Traducir a (escribe para buscar...)"
+                    } else {
+                        "${translator.pickerQuery}|"
+                    },
+                    color = if (translator.pickerQuery.isEmpty()) palette.hintText else palette.keyText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Quick pinned favorites row when search query is empty
+        if (translator.pickerQuery.isEmpty()) {
+            val quickLangs: List<TranslationLanguage> = if (isSource) {
+                listOf(TranslationLanguages.AUTO) + TranslationLanguages.PINNED_TARGETS
+            } else {
+                TranslationLanguages.PINNED_TARGETS
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                quickLangs.forEach { lang ->
+                    val isSelected = lang.code.equals(selectedCode, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isSelected) palette.chipActiveBackground
+                                else if (palette.borderless) Color(0xFF1A1A1E) else palette.chipBackground
+                            )
+                            .clickable { onSelectLanguage(lang.code) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (lang.code == "auto") "Auto" else lang.displayName,
+                            color = if (isSelected) palette.chipActiveText else palette.keyText,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Full scrollable list of 100+ languages
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(filtered, key = { it.code }) { lang ->
+                val isSelected = lang.code.equals(selectedCode, ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isSelected) palette.chipActiveBackground.copy(alpha = 0.7f) else Color.Transparent)
+                        .clickable { onSelectLanguage(lang.code) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = lang.displayName,
+                        color = if (isSelected) palette.chipActiveText else palette.keyText,
+                        fontSize = 14.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = lang.shortName,
+                        color = if (isSelected) palette.chipActiveText else palette.hintText,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            if (filtered.isEmpty()) {
+                item {
+                    Text(
+                        text = "Sin idiomas para \"${translator.pickerQuery}\"",
+                        color = palette.hintText,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = palette.divider, thickness = 0.5.dp)
 }
 
 @Composable

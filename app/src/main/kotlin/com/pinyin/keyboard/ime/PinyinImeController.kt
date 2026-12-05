@@ -7,15 +7,23 @@ import com.pinyin.keyboard.engine.EnglishAutocorrectEngine
 import com.pinyin.keyboard.engine.HanziCandidate
 import com.pinyin.keyboard.engine.HanziDictionary
 import com.pinyin.keyboard.engine.NextWordPredictor
+import com.pinyin.keyboard.engine.OnlineTranslator
 import com.pinyin.keyboard.engine.PinyinToneEngine
 import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
+import com.pinyin.keyboard.engine.TranslationLanguages
 import com.pinyin.keyboard.settings.KeyboardLanguage
 import com.pinyin.keyboard.settings.KeyboardSettings
 import com.pinyin.keyboard.settings.KeyboardSettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ShiftState {
     OFF,
@@ -44,6 +52,26 @@ private data class AutocorrectUndoState(
     val correctedWithSpace: String,
 )
 
+enum class TranslatorPickerTarget {
+    NONE,
+    SOURCE,
+    TARGET,
+}
+
+data class TranslatorUiState(
+    val isActive: Boolean = false,
+    val sourceLangCode: String = "auto",
+    val targetLangCode: String = "zh-CN",
+    val inputText: String = "",
+    val translatedText: String = "",
+    val romanization: String? = null,
+    val detectedSourceCode: String? = null,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val pickerTarget: TranslatorPickerTarget = TranslatorPickerTarget.NONE,
+    val pickerQuery: String = "",
+)
+
 data class KeyboardUiState(
     val language: KeyboardLanguage = KeyboardLanguage.PINYIN,
     val shiftState: ShiftState = ShiftState.OFF,
@@ -58,6 +86,7 @@ data class KeyboardUiState(
     val latinCurrentWord: String = "",
     val latinSuggestions: LatinSuggestionSlots = LatinSuggestionSlots(),
     val latinAutoCorrection: String? = null,
+    val translator: TranslatorUiState = TranslatorUiState(),
     val imeAction: Int = EditorInfo.IME_ACTION_UNSPECIFIED,
 ) {
     val isUppercase: Boolean
@@ -70,20 +99,46 @@ class PinyinImeController(
     private val spanishAutocorrect: SpanishAutocorrectEngine,
     private val englishAutocorrect: EnglishAutocorrectEngine,
     private val nextWordPredictor: NextWordPredictor,
+    private val onlineTranslator: OnlineTranslator,
+    private val coroutineScope: CoroutineScope,
 ) {
     val settings: StateFlow<KeyboardSettings> = settingsRepository.settings
 
     private val _uiState = MutableStateFlow(
-        KeyboardUiState(language = settings.value.defaultLanguage)
+        KeyboardUiState(
+            language = settings.value.defaultLanguage,
+            translator = TranslatorUiState(
+                sourceLangCode = settings.value.translatorSourceLang,
+                targetLangCode = settings.value.translatorTargetLang,
+            ),
+        )
     )
     val uiState: StateFlow<KeyboardUiState> = _uiState.asStateFlow()
 
     private var lastShiftTapTimeMs: Long = 0L
     private var pendingAutocorrectUndo: AutocorrectUndoState? = null
+    private var translateJob: Job? = null
+
+    private val translatorBufferIc = TranslatorBufferInputConnection { text ->
+        if (!_uiState.value.translator.isActive) return@TranslatorBufferInputConnection
+        _uiState.update { state ->
+            state.copy(
+                translator = state.translator.copy(
+                    inputText = text,
+                    errorMessage = null,
+                )
+            )
+        }
+        scheduleLiveTranslation(text)
+    }
+
+    private fun activeIc(hostIc: InputConnection?): InputConnection? =
+        if (_uiState.value.translator.isActive) translatorBufferIc else hostIc
 
     fun onStartInput(editorInfo: EditorInfo?, ic: InputConnection?) {
         val action = (editorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
         pendingAutocorrectUndo = null
+        translateJob?.cancel()
         _uiState.update {
             it.copy(
                 hanziComposing = "",
@@ -91,18 +146,26 @@ class PinyinImeController(
                 hanziCandidates = emptyList(),
                 isSymbolMode = false,
                 symbolPage = 0,
+                translator = TranslatorUiState(
+                    isActive = false,
+                    sourceLangCode = settings.value.translatorSourceLang,
+                    targetLangCode = settings.value.translatorTargetLang,
+                ),
                 imeAction = action,
             )
         }
+        translatorBufferIc.clear()
         refreshContextBeforeCursor(ic)
     }
 
     fun onFinishInput(ic: InputConnection?) {
         pendingAutocorrectUndo = null
-        commitComposingRaw(ic)
+        translateJob?.cancel()
+        commitComposingRaw(activeIc(ic))
     }
 
     fun onSelectionChanged(ic: InputConnection?) {
+        if (_uiState.value.translator.isActive) return
         if (_uiState.value.hanziComposing.isEmpty()) {
             refreshContextBeforeCursor(ic)
         }
@@ -113,12 +176,13 @@ class PinyinImeController(
             val candidates = dictionary.lookup(_uiState.value.hanziComposing)
             _uiState.update { it.copy(hanziCandidates = candidates) }
         }
-        refreshContextBeforeCursor(ic)
+        refreshContextBeforeCursor(activeIc(ic))
     }
 
     fun switchLanguage(ic: InputConnection?, forward: Boolean = true) {
+        val targetIc = activeIc(ic)
         pendingAutocorrectUndo = null
-        commitComposingRaw(ic)
+        commitComposingRaw(targetIc)
         _uiState.update { current ->
             current.copy(
                 language = if (forward) current.language.next() else current.language.previous(),
@@ -127,24 +191,279 @@ class PinyinImeController(
                 shiftState = ShiftState.OFF,
             )
         }
-        refreshContextBeforeCursor(ic)
+        refreshContextBeforeCursor(targetIc)
     }
 
     fun setLanguage(language: KeyboardLanguage, ic: InputConnection?) {
         if (_uiState.value.language == language) return
+        val targetIc = activeIc(ic)
         pendingAutocorrectUndo = null
-        commitComposingRaw(ic)
+        commitComposingRaw(targetIc)
         _uiState.update { it.copy(language = language, isSymbolMode = false, symbolPage = 0) }
-        refreshContextBeforeCursor(ic)
+        refreshContextBeforeCursor(targetIc)
     }
 
     fun toggleHanziConversion(ic: InputConnection?) {
+        val targetIc = activeIc(ic)
         val newEnabled = !settings.value.hanziConversionEnabled
         if (!newEnabled) {
-            commitComposingRaw(ic)
+            commitComposingRaw(targetIc)
         }
         settingsRepository.setHanziConversionEnabled(newEnabled)
-        refreshContextBeforeCursor(ic)
+        refreshContextBeforeCursor(targetIc)
+    }
+
+    // ---- Online Translator Controls ----
+
+    fun toggleTranslator(hostIc: InputConnection?) {
+        if (_uiState.value.translator.isActive) {
+            closeTranslator(hostIc)
+        } else {
+            pendingAutocorrectUndo = null
+            commitComposingRaw(hostIc)
+            val selected = hostIc?.getSelectedText(0)?.toString()?.trim().orEmpty()
+            val currentSettings = settings.value
+            _uiState.update {
+                it.copy(
+                    isSymbolMode = false,
+                    symbolPage = 0,
+                    translator = TranslatorUiState(
+                        isActive = true,
+                        sourceLangCode = currentSettings.translatorSourceLang,
+                        targetLangCode = currentSettings.translatorTargetLang,
+                    ),
+                )
+            }
+            if (selected.isNotEmpty()) {
+                translatorBufferIc.setText(selected)
+            } else {
+                translatorBufferIc.clear()
+            }
+            refreshContextBeforeCursor(translatorBufferIc)
+        }
+    }
+
+    fun closeTranslator(hostIc: InputConnection?) {
+        translateJob?.cancel()
+        pendingAutocorrectUndo = null
+        _uiState.update {
+            it.copy(
+                hanziComposing = "",
+                hanziComposingDisplay = "",
+                hanziCandidates = emptyList(),
+                translator = it.translator.copy(
+                    isActive = false,
+                    inputText = "",
+                    translatedText = "",
+                    romanization = null,
+                    detectedSourceCode = null,
+                    isLoading = false,
+                    errorMessage = null,
+                    pickerTarget = TranslatorPickerTarget.NONE,
+                    pickerQuery = "",
+                ),
+            )
+        }
+        translatorBufferIc.clear()
+        refreshContextBeforeCursor(hostIc)
+    }
+
+    fun openTranslatorLanguagePicker(target: TranslatorPickerTarget) {
+        _uiState.update {
+            it.copy(
+                isSymbolMode = false,
+                symbolPage = 0,
+                translator = it.translator.copy(
+                    pickerTarget = target,
+                    pickerQuery = "",
+                ),
+            )
+        }
+    }
+
+    fun closeTranslatorLanguagePicker() {
+        _uiState.update {
+            it.copy(
+                translator = it.translator.copy(
+                    pickerTarget = TranslatorPickerTarget.NONE,
+                    pickerQuery = "",
+                ),
+            )
+        }
+    }
+
+    fun selectTranslatorLanguage(code: String) {
+        val current = _uiState.value.translator
+        val target = current.pickerTarget
+        if (target == TranslatorPickerTarget.NONE) return
+
+        var newSource = current.sourceLangCode
+        var newTarget = current.targetLangCode
+
+        if (target == TranslatorPickerTarget.SOURCE) {
+            if (code != "auto" && code.equals(newTarget, ignoreCase = true)) {
+                newTarget = if (current.sourceLangCode == "auto") {
+                    current.detectedSourceCode?.takeIf { !it.equals(code, ignoreCase = true) }
+                        ?: if (code.equals("es", ignoreCase = true)) "zh-CN" else "es"
+                } else {
+                    current.sourceLangCode
+                }
+            }
+            newSource = code
+        } else {
+            if (code.equals(newSource, ignoreCase = true)) {
+                newSource = current.targetLangCode
+            }
+            newTarget = code
+        }
+
+        settingsRepository.setTranslatorLanguages(newSource, newTarget)
+        _uiState.update {
+            it.copy(
+                translator = it.translator.copy(
+                    sourceLangCode = newSource,
+                    targetLangCode = newTarget,
+                    detectedSourceCode = null,
+                    errorMessage = null,
+                    pickerTarget = TranslatorPickerTarget.NONE,
+                    pickerQuery = "",
+                ),
+            )
+        }
+        val text = _uiState.value.translator.inputText
+        if (text.isNotBlank()) {
+            scheduleLiveTranslation(text, immediate = true)
+        }
+    }
+
+    fun swapTranslatorLanguages() {
+        val current = _uiState.value.translator
+        val newSource = current.targetLangCode
+        val newTarget = if (current.sourceLangCode == "auto") {
+            current.detectedSourceCode?.takeIf { !it.equals(newSource, ignoreCase = true) }
+                ?: if (newSource.equals("es", ignoreCase = true)) "zh-CN" else "es"
+        } else {
+            current.sourceLangCode
+        }
+
+        val previousTranslated = current.translatedText
+        settingsRepository.setTranslatorLanguages(newSource, newTarget)
+        _uiState.update {
+            it.copy(
+                translator = it.translator.copy(
+                    sourceLangCode = newSource,
+                    targetLangCode = newTarget,
+                    detectedSourceCode = null,
+                    errorMessage = null,
+                    pickerTarget = TranslatorPickerTarget.NONE,
+                    pickerQuery = "",
+                ),
+            )
+        }
+        if (previousTranslated.isNotBlank()) {
+            translatorBufferIc.setText(previousTranslated)
+            refreshContextBeforeCursor(translatorBufferIc)
+        } else if (current.inputText.isNotBlank()) {
+            scheduleLiveTranslation(current.inputText, immediate = true)
+        }
+    }
+
+    fun clearTranslatorInput() {
+        translateJob?.cancel()
+        pendingAutocorrectUndo = null
+        _uiState.update {
+            it.copy(
+                hanziComposing = "",
+                hanziComposingDisplay = "",
+                hanziCandidates = emptyList(),
+                translator = it.translator.copy(
+                    inputText = "",
+                    translatedText = "",
+                    romanization = null,
+                    detectedSourceCode = null,
+                    isLoading = false,
+                    errorMessage = null,
+                ),
+            )
+        }
+        translatorBufferIc.clear()
+        refreshContextBeforeCursor(translatorBufferIc)
+    }
+
+    fun insertTranslationToHost(hostIc: InputConnection?, useRomanization: Boolean = false) {
+        val current = _uiState.value.translator
+        val textToInsert = if (useRomanization && !current.romanization.isNullOrBlank()) {
+            current.romanization
+        } else {
+            current.translatedText
+        }
+        if (textToInsert.isBlank()) return
+        hostIc?.commitText(textToInsert, 1)
+        clearTranslatorInput()
+    }
+
+    private fun scheduleLiveTranslation(text: String, immediate: Boolean = false) {
+        translateJob?.cancel()
+        if (!_uiState.value.translator.isActive) return
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    translator = it.translator.copy(
+                        translatedText = "",
+                        romanization = null,
+                        detectedSourceCode = null,
+                        isLoading = false,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            return
+        }
+
+        translateJob = coroutineScope.launch {
+            if (!immediate) {
+                delay(420L)
+            }
+            val snapshot = _uiState.value.translator
+            if (!snapshot.isActive) return@launch
+            _uiState.update {
+                it.copy(
+                    translator = it.translator.copy(
+                        isLoading = true,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    onlineTranslator.translate(trimmed, snapshot.sourceLangCode, snapshot.targetLangCode)
+                }
+            }
+            if (!_uiState.value.translator.isActive) return@launch
+            result.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        translator = it.translator.copy(
+                            translatedText = res.translatedText,
+                            romanization = res.romanization,
+                            detectedSourceCode = res.detectedSourceCode,
+                            isLoading = false,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        translator = it.translator.copy(
+                            isLoading = false,
+                            errorMessage = "Sin conexión o error al traducir",
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun onShiftTap() {
@@ -175,10 +494,22 @@ class PinyinImeController(
         }
     }
 
-    fun onKeyInput(rawText: String, ic: InputConnection?) {
-        if (ic == null || rawText.isEmpty()) return
-        pendingAutocorrectUndo = null
+    fun onKeyInput(rawText: String, hostIc: InputConnection?) {
+        if (rawText.isEmpty()) return
         val current = _uiState.value
+        if (current.translator.isActive && current.translator.pickerTarget != TranslatorPickerTarget.NONE) {
+            _uiState.update {
+                it.copy(
+                    translator = it.translator.copy(
+                        pickerQuery = it.translator.pickerQuery + rawText,
+                    ),
+                )
+            }
+            consumeSingleShift()
+            return
+        }
+        val ic = activeIc(hostIc) ?: return
+        pendingAutocorrectUndo = null
         val currentSettings = settings.value
 
         if (current.language == KeyboardLanguage.PINYIN) {
@@ -215,8 +546,9 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onLatinSuggestionSelected(chip: WordSuggestionChip, ic: InputConnection?) {
-        if (ic == null || chip.text.isEmpty()) return
+    fun onLatinSuggestionSelected(chip: WordSuggestionChip, hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
+        if (chip.text.isEmpty()) return
         pendingAutocorrectUndo = null
         val lang = _uiState.value.language
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
@@ -274,8 +606,9 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onChineseNextWordSelected(word: String, ic: InputConnection?) {
-        if (ic == null || word.isEmpty()) return
+    fun onChineseNextWordSelected(word: String, hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
+        if (word.isEmpty()) return
         pendingAutocorrectUndo = null
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
         val isHanziMode = settings.value.hanziConversionEnabled
@@ -300,8 +633,8 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onToneMarkTap(tone: Int, ic: InputConnection?) {
-        if (ic == null) return
+    fun onToneMarkTap(tone: Int, hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
         val current = _uiState.value
         val currentSettings = settings.value
         if (currentSettings.hanziConversionEnabled && current.hanziComposing.isNotEmpty()) {
@@ -311,8 +644,8 @@ class PinyinImeController(
         }
     }
 
-    fun onToneVariantSelected(variant: String, ic: InputConnection?) {
-        if (ic == null) return
+    fun onToneVariantSelected(variant: String, hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
         val current = _uiState.value
         val syllable = current.trailingSyllable
         if (syllable.isEmpty()) {
@@ -327,8 +660,8 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onUmlautConvertTap(ic: InputConnection?) {
-        if (ic == null) return
+    fun onUmlautConvertTap(hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
         val current = _uiState.value
         if (current.hanziComposing.isNotEmpty()) {
             val updated = current.hanziComposing.replace('v', 'ü')
@@ -351,8 +684,8 @@ class PinyinImeController(
         }
     }
 
-    fun onHanziCandidateSelected(candidate: HanziCandidate, ic: InputConnection?) {
-        if (ic == null) return
+    fun onHanziCandidateSelected(candidate: HanziCandidate, hostIc: InputConnection?) {
+        val ic = activeIc(hostIc) ?: return
         val composing = _uiState.value.hanziComposing
         val beforeFull = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
         val displayLen = _uiState.value.hanziComposingDisplay.length
@@ -399,9 +732,15 @@ class PinyinImeController(
         }
     }
 
-    fun onSpaceTap(ic: InputConnection?) {
-        if (ic == null) return
+    fun onSpaceTap(hostIc: InputConnection?) {
         val current = _uiState.value
+        if (current.translator.isActive && current.translator.pickerTarget != TranslatorPickerTarget.NONE) {
+            _uiState.update {
+                it.copy(translator = it.translator.copy(pickerQuery = it.translator.pickerQuery + " "))
+            }
+            return
+        }
+        val ic = activeIc(hostIc) ?: return
         val currentSettings = settings.value
 
         // 1. Hanzi composing -> commit top candidate
@@ -476,9 +815,15 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onBackspace(ic: InputConnection?) {
-        if (ic == null) return
+    fun onBackspace(hostIc: InputConnection?) {
         val current = _uiState.value
+        if (current.translator.isActive && current.translator.pickerTarget != TranslatorPickerTarget.NONE) {
+            _uiState.update {
+                it.copy(translator = it.translator.copy(pickerQuery = it.translator.pickerQuery.dropLast(1)))
+            }
+            return
+        }
+        val ic = activeIc(hostIc) ?: return
 
         if (current.hanziComposing.isNotEmpty()) {
             val shortened = current.hanziComposing.dropLast(1)
@@ -521,10 +866,34 @@ class PinyinImeController(
         refreshContextBeforeCursor(ic)
     }
 
-    fun onEnter(ic: InputConnection?) {
-        if (ic == null) return
+    fun onEnter(hostIc: InputConnection?) {
         pendingAutocorrectUndo = null
         val current = _uiState.value
+        if (current.translator.isActive) {
+            if (current.translator.pickerTarget != TranslatorPickerTarget.NONE) {
+                val firstMatch = TranslationLanguages.search(
+                    query = current.translator.pickerQuery,
+                    includeAuto = current.translator.pickerTarget == TranslatorPickerTarget.SOURCE,
+                ).firstOrNull()
+                if (firstMatch != null) {
+                    selectTranslatorLanguage(firstMatch.code)
+                } else {
+                    closeTranslatorLanguagePicker()
+                }
+                return
+            }
+            if (current.hanziComposing.isNotEmpty()) {
+                commitComposingRaw(translatorBufferIc)
+                return
+            }
+            if (current.translator.translatedText.isNotBlank()) {
+                insertTranslationToHost(hostIc, useRomanization = false)
+            } else if (current.translator.inputText.isNotBlank()) {
+                scheduleLiveTranslation(current.translator.inputText, immediate = true)
+            }
+            return
+        }
+        val ic = hostIc ?: return
         if (current.hanziComposing.isNotEmpty()) {
             commitComposingRaw(ic)
             return

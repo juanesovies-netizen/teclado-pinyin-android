@@ -79,6 +79,7 @@ fun SettingsScreen(
     onToggleHanzi: (Boolean) -> Unit,
     onToggleSpanishAutocorrect: (Boolean) -> Unit,
     onToggleNextWordPredictions: (Boolean) -> Unit,
+    onToggleOnlineTranslator: (Boolean) -> Unit,
     onToggleSpacebarSwipe: (Boolean) -> Unit,
     onToggleNumberRow: (Boolean) -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
@@ -222,6 +223,13 @@ fun SettingsScreen(
                         subtitle = "Predice la siguiente palabra en la barra superior en Español (como → estás), Inglés (how → are) y Chino Pinyin / 汉字 (你 → 好 → 吗).",
                         checked = settings.nextWordPredictionsEnabled,
                         onCheckedChange = onToggleNextWordPredictions,
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingSwitchRow(
+                        title = "Traductor online en el teclado (aあ · +100 idiomas)",
+                        subtitle = "Muestra el botón aあ en la barra superior para traducir al instante entre más de 100 idiomas e insertar 汉字 o Pīnyīn con tonos. Solo usa internet cuando abres el traductor.",
+                        checked = settings.onlineTranslatorEnabled,
+                        onCheckedChange = onToggleOnlineTranslator,
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingSwitchRow(
@@ -581,6 +589,7 @@ private fun QuickGuideCard() {
             GuideBullet("Toca el botón 🌐 ES / PY para cambiar de idioma con un toque (mantenlo pulsado para elegir otro teclado de Android).")
             GuideBullet("En Pinyin, toca el botón «Pīnyīn / 汉字» en la barra superior para activar o desactivar caracteres chinos al instante.")
             GuideBullet("En modo 汉字, pulsa Espacio para elegir el primer carácter sugerido o Intro para insertar el Pinyin.")
+            GuideBullet("Toca «aあ» en la barra superior para traducir en vivo entre +100 idiomas (al traducir a chino puedes insertar 汉字 o Pīnyīn con tonos).")
             GuideBullet("Para escribir «ü» con números a tonos, usa la tecla «v» (ej.: nv3 → nǚ, lv4 → lǜ).")
         }
     }
@@ -623,6 +632,7 @@ private fun SettingsScreenPreview() {
             onToggleHanzi = {},
             onToggleSpanishAutocorrect = {},
             onToggleNextWordPredictions = {},
+            onToggleOnlineTranslator = {},
             onToggleSpacebarSwipe = {},
             onToggleNumberRow = {},
             onToggleHaptic = {},

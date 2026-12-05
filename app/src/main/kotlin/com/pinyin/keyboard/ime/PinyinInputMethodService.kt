@@ -25,6 +25,7 @@ import com.pinyin.keyboard.MainActivity
 import com.pinyin.keyboard.engine.EnglishAutocorrectEngine
 import com.pinyin.keyboard.engine.HanziDictionary
 import com.pinyin.keyboard.engine.NextWordPredictor
+import com.pinyin.keyboard.engine.OnlineTranslator
 import com.pinyin.keyboard.engine.SpanishAutocorrectEngine
 import com.pinyin.keyboard.settings.KeyboardSettingsRepository
 import com.pinyin.keyboard.ui.theme.TecladoPinyinTheme
@@ -58,6 +59,7 @@ class PinyinInputMethodService :
     private val spanishAutocorrect = SpanishAutocorrectEngine()
     private val englishAutocorrect = EnglishAutocorrectEngine()
     private val nextWordPredictor = NextWordPredictor()
+    private val onlineTranslator = OnlineTranslator()
     private lateinit var controller: PinyinImeController
 
     override fun onCreate() {
@@ -72,6 +74,8 @@ class PinyinInputMethodService :
             spanishAutocorrect = spanishAutocorrect,
             englishAutocorrect = englishAutocorrect,
             nextWordPredictor = nextWordPredictor,
+            onlineTranslator = onlineTranslator,
+            coroutineScope = serviceScope,
         )
 
         serviceScope.launch(Dispatchers.IO) {
@@ -143,6 +147,30 @@ class PinyinInputMethodService :
                         },
                         onChineseNextWordSelected = {
                             controller.onChineseNextWordSelected(it, currentInputConnection)
+                        },
+                        onToggleTranslator = {
+                            controller.toggleTranslator(currentInputConnection)
+                        },
+                        onCloseTranslator = {
+                            controller.closeTranslator(currentInputConnection)
+                        },
+                        onOpenTranslatorPicker = { target ->
+                            controller.openTranslatorLanguagePicker(target)
+                        },
+                        onCloseTranslatorPicker = {
+                            controller.closeTranslatorLanguagePicker()
+                        },
+                        onSelectTranslatorLanguage = { code ->
+                            controller.selectTranslatorLanguage(code)
+                        },
+                        onSwapTranslatorLanguages = {
+                            controller.swapTranslatorLanguages()
+                        },
+                        onClearTranslatorInput = {
+                            controller.clearTranslatorInput()
+                        },
+                        onInsertTranslation = { useRomanization ->
+                            controller.insertTranslationToHost(currentInputConnection, useRomanization)
                         },
                         onOpenSettings = { openAppSettings() },
                     )

@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                         onToggleHanzi = { settingsRepository.setHanziConversionEnabled(it) },
                         onToggleSpanishAutocorrect = { settingsRepository.setSpanishAutocorrectEnabled(it) },
                         onToggleNextWordPredictions = { settingsRepository.setNextWordPredictionsEnabled(it) },
+                        onToggleOnlineTranslator = { settingsRepository.setOnlineTranslatorEnabled(it) },
                         onToggleSpacebarSwipe = { settingsRepository.setSpacebarSwipeToSwitch(it) },
                         onToggleNumberRow = { settingsRepository.setShowNumberRow(it) },
                         onToggleHaptic = { settingsRepository.setHapticFeedback(it) },

@@ -68,6 +68,9 @@ data class KeyboardSettings(
     val hanziConversionEnabled: Boolean = false,
     val spanishAutocorrectEnabled: Boolean = true,
     val nextWordPredictionsEnabled: Boolean = true,
+    val onlineTranslatorEnabled: Boolean = true,
+    val translatorSourceLang: String = "auto",
+    val translatorTargetLang: String = "zh-CN",
     val spacebarSwipeToSwitch: Boolean = true,
     val showNumberRow: Boolean = true,
     val hapticFeedback: Boolean = true,
@@ -116,6 +119,17 @@ class KeyboardSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_NEXT_WORD_PREDICTIONS, enabled).apply()
     }
 
+    fun setOnlineTranslatorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ONLINE_TRANSLATOR, enabled).apply()
+    }
+
+    fun setTranslatorLanguages(sourceCode: String, targetCode: String) {
+        prefs.edit()
+            .putString(KEY_TRANSLATOR_SOURCE, sourceCode)
+            .putString(KEY_TRANSLATOR_TARGET, targetCode)
+            .apply()
+    }
+
     fun setSpacebarSwipeToSwitch(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SPACEBAR_SWIPE, enabled).apply()
     }
@@ -141,6 +155,9 @@ class KeyboardSettingsRepository(context: Context) {
         hanziConversionEnabled = prefs.getBoolean(KEY_HANZI_ENABLED, false),
         spanishAutocorrectEnabled = prefs.getBoolean(KEY_SPANISH_AUTOCORRECT, true),
         nextWordPredictionsEnabled = prefs.getBoolean(KEY_NEXT_WORD_PREDICTIONS, true),
+        onlineTranslatorEnabled = prefs.getBoolean(KEY_ONLINE_TRANSLATOR, true),
+        translatorSourceLang = prefs.getString(KEY_TRANSLATOR_SOURCE, "auto") ?: "auto",
+        translatorTargetLang = prefs.getString(KEY_TRANSLATOR_TARGET, "zh-CN") ?: "zh-CN",
         spacebarSwipeToSwitch = prefs.getBoolean(KEY_SPACEBAR_SWIPE, true),
         showNumberRow = prefs.getBoolean(KEY_SHOW_NUMBER_ROW, true),
         hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
@@ -158,6 +175,9 @@ class KeyboardSettingsRepository(context: Context) {
         private const val KEY_HANZI_ENABLED = "hanzi_conversion_enabled"
         private const val KEY_SPANISH_AUTOCORRECT = "spanish_autocorrect_enabled"
         private const val KEY_NEXT_WORD_PREDICTIONS = "next_word_predictions_enabled"
+        private const val KEY_ONLINE_TRANSLATOR = "online_translator_enabled"
+        private const val KEY_TRANSLATOR_SOURCE = "translator_source_lang"
+        private const val KEY_TRANSLATOR_TARGET = "translator_target_lang"
         private const val KEY_SPACEBAR_SWIPE = "spacebar_swipe_to_switch"
         private const val KEY_SHOW_NUMBER_ROW = "show_number_row"
         private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"
