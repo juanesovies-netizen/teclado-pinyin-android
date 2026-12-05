@@ -1,7 +1,5 @@
 package com.pinyin.keyboard.engine
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -253,8 +251,9 @@ class OnlineTranslator {
         val langPair = URLEncoder.encode("$src|$targetLang", "UTF-8")
         val urlStr = "https://api.mymemory.translated.net/get?q=$encoded&langpair=$langPair"
         val body = httpGet(urlStr)
-        val json = JSONObject(body)
-        val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty().trim()
+        val root = MiniJson.parse(body) as? Map<*, *> ?: error("Invalid MyMemory payload")
+        val responseData = root["responseData"] as? Map<*, *>
+        val translated = (responseData?.get("translatedText") as? String).orEmpty().trim()
         if (translated.isEmpty()) error("Empty MyMemory response")
         return TranslationResult(
             translatedText = translated,
@@ -298,22 +297,22 @@ class OnlineTranslator {
          * ]
          */
         fun parseGoogleGtxResponse(jsonBody: String): TranslationResult {
-            val root = JSONArray(jsonBody)
-            val segments = root.optJSONArray(0) ?: error("Invalid translation payload")
+            val root = MiniJson.parse(jsonBody) as? List<*> ?: error("Invalid translation payload")
+            val segments = root.getOrNull(0) as? List<*> ?: error("Invalid translation payload")
 
             val translatedBuilder = StringBuilder()
             val romanBuilder = StringBuilder()
 
-            for (i in 0 until segments.length()) {
-                val seg = segments.optJSONArray(i) ?: continue
-                val translatedPart = seg.optString(0, "")
-                if (translatedPart.isNotEmpty() && translatedPart != "null") {
+            for (item in segments) {
+                val seg = item as? List<*> ?: continue
+                val translatedPart = seg.getOrNull(0) as? String
+                if (!translatedPart.isNullOrEmpty()) {
                     translatedBuilder.append(translatedPart)
                 }
                 // Index 2 in the trailing romanization segment holds the target romanization / Pinyin!
-                if (seg.isNull(0) && seg.length() > 2 && !seg.isNull(2)) {
-                    val roman = seg.optString(2, "")
-                    if (roman.isNotEmpty() && roman != "null") {
+                if (seg.getOrNull(0) == null) {
+                    val roman = seg.getOrNull(2) as? String
+                    if (!roman.isNullOrEmpty()) {
                         if (romanBuilder.isNotEmpty()) romanBuilder.append(' ')
                         romanBuilder.append(roman)
                     }
@@ -324,11 +323,7 @@ class OnlineTranslator {
             if (translated.isEmpty()) error("Empty translation result")
 
             val roman = romanBuilder.toString().trim().takeIf { it.isNotEmpty() }
-            val detected = if (root.length() > 2 && !root.isNull(2)) {
-                root.optString(2, "").takeIf { it.isNotEmpty() && it != "null" }
-            } else {
-                null
-            }
+            val detected = (root.getOrNull(2) as? String)?.takeIf { it.isNotEmpty() }
 
             return TranslationResult(
                 translatedText = translated,
@@ -343,20 +338,20 @@ class OnlineTranslator {
          * - With explicit sl: `["Good morning."]`
          */
         fun parseClients5TResponse(jsonBody: String, sourceLang: String): TranslationResult {
-            val root = JSONArray(jsonBody)
-            if (root.length() == 0) error("Empty clients5 /t response")
-            val first = root.opt(0)
-            return if (first is JSONArray) {
-                val translated = first.optString(0, "").trim()
+            val root = MiniJson.parse(jsonBody) as? List<*> ?: error("Invalid clients5 /t response")
+            if (root.isEmpty()) error("Empty clients5 /t response")
+            val first = root[0]
+            return if (first is List<*>) {
+                val translated = (first.getOrNull(0) as? String).orEmpty().trim()
                 if (translated.isEmpty()) error("Empty clients5 /t translation")
-                val detected = first.optString(1, "").takeIf { it.isNotEmpty() && it != "null" }
+                val detected = (first.getOrNull(1) as? String)?.takeIf { it.isNotEmpty() }
                 TranslationResult(
                     translatedText = translated,
                     romanization = null,
                     detectedSourceCode = detected,
                 )
             } else {
-                val translated = root.optString(0, "").trim()
+                val translated = (first as? String).orEmpty().trim()
                 if (translated.isEmpty()) error("Empty clients5 /t translation")
                 TranslationResult(
                     translatedText = translated,
@@ -364,6 +359,135 @@ class OnlineTranslator {
                     detectedSourceCode = sourceLang.takeIf { it != "auto" },
                 )
             }
+        }
+    }
+}
+
+/**
+ * Tiny zero-dependency RFC-8259 JSON parser (handles nested arrays, objects,
+ * strings with `\uXXXX` escapes, numbers, booleans, and null) so OnlineTranslator
+ * works identically on Android devices and JVM unit tests with zero external libraries.
+ */
+private object MiniJson {
+    fun parse(input: String): Any? {
+        val parser = Parser(input)
+        return parser.parseValue()
+    }
+
+    private class Parser(private val s: String) {
+        private var pos = 0
+
+        fun parseValue(): Any? {
+            skipWhitespace()
+            if (pos >= s.length) error("Unexpected end of JSON")
+            return when (s[pos]) {
+                '[' -> parseArray()
+                '{' -> parseObject()
+                '"' -> parseString()
+                't' -> { expect("true"); true }
+                'f' -> { expect("false"); false }
+                'n' -> { expect("null"); null }
+                else -> parseNumber()
+            }
+        }
+
+        private fun parseArray(): List<Any?> {
+            pos++ // '['
+            val list = ArrayList<Any?>()
+            skipWhitespace()
+            if (pos < s.length && s[pos] == ']') {
+                pos++
+                return list
+            }
+            while (pos < s.length) {
+                list.add(parseValue())
+                skipWhitespace()
+                if (pos < s.length && s[pos] == ',') {
+                    pos++
+                } else if (pos < s.length && s[pos] == ']') {
+                    pos++
+                    return list
+                } else {
+                    error("Expected ',' or ']' at $pos")
+                }
+            }
+            error("Unterminated JSON array")
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            pos++ // '{'
+            val map = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (pos < s.length && s[pos] == '}') {
+                pos++
+                return map
+            }
+            while (pos < s.length) {
+                skipWhitespace()
+                val key = parseString()
+                skipWhitespace()
+                if (pos >= s.length || s[pos] != ':') error("Expected ':' at $pos")
+                pos++
+                map[key] = parseValue()
+                skipWhitespace()
+                if (pos < s.length && s[pos] == ',') {
+                    pos++
+                } else if (pos < s.length && s[pos] == '}') {
+                    pos++
+                    return map
+                } else {
+                    error("Expected ',' or '}' at $pos")
+                }
+            }
+            error("Unterminated JSON object")
+        }
+
+        private fun parseString(): String {
+            if (pos >= s.length || s[pos] != '"') error("Expected '\"' at $pos")
+            pos++
+            val sb = StringBuilder()
+            while (pos < s.length) {
+                val ch = s[pos++]
+                if (ch == '"') return sb.toString()
+                if (ch == '\\') {
+                    if (pos >= s.length) error("Unterminated escape")
+                    when (val esc = s[pos++]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            val hex = s.substring(pos, pos + 4)
+                            sb.append(hex.toInt(16).toChar())
+                            pos += 4
+                        }
+                        else -> sb.append(esc)
+                    }
+                } else {
+                    sb.append(ch)
+                }
+            }
+            error("Unterminated JSON string")
+        }
+
+        private fun parseNumber(): Number {
+            val start = pos
+            while (pos < s.length && s[pos] in "0123456789+-.eE") pos++
+            val token = s.substring(start, pos)
+            return token.toLongOrNull() ?: token.toDouble()
+        }
+
+        private fun expect(literal: String) {
+            if (!s.startsWith(literal, pos)) error("Expected '$literal' at $pos")
+            pos += literal.length
+        }
+
+        private fun skipWhitespace() {
+            while (pos < s.length && s[pos].isWhitespace()) pos++
         }
     }
 }
