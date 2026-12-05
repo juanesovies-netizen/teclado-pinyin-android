@@ -374,7 +374,7 @@ fun PinyinKeyboardScreen(
                             variants = emptyList(),
                             palette = palette,
                             rootCoords = rootCoords,
-                            fontSizeSp = 19,
+                            fontSizeSp = 16,
                             onTap = {
                                 performKeyHaptic()
                                 onKeyInput(digit)
@@ -1089,7 +1089,7 @@ private fun BottomRow(
             palette = palette,
             rootCoords = rootCoords,
             weight = 0.85f,
-            fontSizeSp = 21,
+            fontSizeSp = 18,
             onTap = { onKeyInput(comma) },
             onShowPopup = onShowPopup,
             onUpdatePopup = onUpdatePopup,
@@ -1116,7 +1116,7 @@ private fun BottomRow(
             palette = palette,
             rootCoords = rootCoords,
             weight = 0.85f,
-            fontSizeSp = 22,
+            fontSizeSp = 19,
             onTap = { onKeyInput(period) },
             onShowPopup = onShowPopup,
             onUpdatePopup = onUpdatePopup,
@@ -1142,7 +1142,7 @@ private fun RowScope.CharacterKey(
     palette: KeyboardPalette,
     rootCoords: LayoutCoordinates?,
     weight: Float = 1f,
-    fontSizeSp: Int = 22,
+    fontSizeSp: Int = 18,
     centerTopHint: Boolean = false,
     onTap: () -> Unit,
     onShowPopup: (Rect, List<String>) -> Unit,
@@ -1401,7 +1401,7 @@ private fun RowScope.SpecialTextKey(
         Text(
             text = label,
             color = palette.keyText,
-            fontSize = 15.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Normal,
         )
     }
@@ -1571,7 +1571,7 @@ private fun RowScope.SpacebarKey(
             Text(
                 text = centerLabel,
                 color = if (palette.borderless) palette.keyText.copy(alpha = 0.88f) else palette.hintText,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
             )
